@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Customers, keys and settings of this PC. Never upload. (idocr/data holds the public wilaya lists.)
+/data/
+*.db
+*.key
+*.crt
+.env
+
+# Card photos
+*.jpg
+*.jpeg
+*.png
+*.heic
+!templates/*_ref.png

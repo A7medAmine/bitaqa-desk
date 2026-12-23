@@ -1,0 +1,81 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from app import mrz, netguard, reader
+from app.selftest import fake_mrz
+from app.server import App, only_fields
+
+NIN = "109980172000420015"
+
+
+def test_mrz_good():
+    m = mrz.parse(["JUNK", *fake_mrz()])
+    assert (m["last_name_fr"], m["first_name_fr"], m["birth_date"]) == ("BENALI", "YACINE", "1998-03-04")
+    assert set(m["verified"]) == {"birth_date", "expiry_date", "card_number"}
+
+
+def test_mrz_two_word_names_and_junk():
+    one, two, _ = fake_mrz()
+    m = mrz.parse([one, two, "BEN<ALI<<MOHAMED<AMINE<<<<<KC"])
+    assert (m["last_name_fr"], m["first_name_fr"]) == ("BEN ALI", "MOHAMED AMINE")
+
+
+def test_mrz_wrong_digit_is_not_trusted():
+    one, two, three = fake_mrz()
+    m = mrz.parse([one, "980305" + two[6:], three])
+    assert "birth_date" not in m
+
+
+def test_no_mrz():
+    assert mrz.parse(["BENALI", "1998"]) is None
+
+
+def test_nin_gives_act_number_and_catches_wrong_year():
+    checks = {}
+    assert reader.nin_hints({"nin": NIN, "birth_date": "1998-03-04"}, checks)["birth_act"] == "00042"
+    checks = {}
+    assert reader.nin_hints({"nin": NIN, "birth_date": "1989-03-04"}, checks) == {} and "nin" in checks
+
+
+def test_sides_that_disagree_are_flagged():
+    d, c = {}, {}
+    reader.merge(d, c, "front", {"birth_date": "1998-03-04"}, {})
+    reader.merge(d, c, "back", {"birth_date": "1998-04-03", "verified": ["birth_date"]}, {})
+    assert "birth_date" in c
+
+
+def test_commune_code_matches_cnas_numbers():
+    i = next(i for i, c in enumerate(reader.communes()) if c["fr"] == "Ain Oussera")
+    assert reader.fill_profile({"res_wilaya": 17, "res_commune": i})["res_commune"]["code"] == "1731"
+
+
+def test_vault(tmp_path: Path):
+    a = App(tmp_path)
+    a.vault.setup("long-password")
+    pid = a.vault.save({"nin": NIN, "last_name_fr": "BENALI"})["id"]
+    a.visit(pid, "Attestation", 200)
+    a.vault.db.close()
+    raw = b"".join(f.read_bytes() for f in tmp_path.iterdir())
+    assert b"BENALI" not in raw and NIN.encode() not in raw
+    b = App(tmp_path)
+    assert not b.vault.unlock("wrong-password") and not b.vault.people
+    assert b.vault.unlock("long-password")
+    assert b.vault.by_nin(NIN)["visits"][0]["price"] == 200
+
+
+def test_bad_date_refused():
+    with pytest.raises(ValueError):
+        only_fields({"birth_date": "1998-02-31"})
+
+
+def test_internet_is_blocked():
+    import subprocess, sys
+    code = ("from app import netguard; netguard.enable(); import socket\n"
+            "s=socket.socket(); s.settimeout(1)\n"
+            "try: s.connect(('8.8.8.8',53)); print('LEAK')\n"
+            "except PermissionError: print('blocked')")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parent.parent)
+    assert out.stdout.strip() == "blocked"
+    assert netguard.is_local("192.168.1.5") and not netguard.is_local("example.com")

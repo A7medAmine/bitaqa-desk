@@ -1,0 +1,134 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bitaqa Desk</title>
+<style>
+:root{--ink:#16241f;--mute:#5b6d66;--line:#d5dfda;--bg:#f1f5f2;--card:#fff;--green:#14614a;--soft:#e2efe9;--warn:#8a5200;--warnbg:#fff3d6;--bad:#a92e1d}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+[hidden]{display:none!important}button,input,select,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 14px;cursor:pointer}button:hover{border-color:var(--green)}
+button.main{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}button.danger{color:var(--bad)}
+:focus-visible{outline:2px solid #2f8f70;outline-offset:1px}
+input,select,textarea{width:100%;border:1px solid #b9c8c1;border-radius:7px;padding:7px 9px;background:#fff}
+header{display:flex;align-items:center;gap:6px;padding:10px 20px;background:var(--green);color:#fff}
+header b{font-size:17px;margin-right:18px}header button{background:none;border-color:transparent;color:#d8ebe3}header button.on{background:#ffffff26;color:#fff;font-weight:600}
+header .sp{flex:1}main{max-width:1180px;margin:0 auto;padding:20px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{font-size:18px;margin:0 0 10px}h3{font-size:14px;margin:18px 0 8px;color:var(--green)}p{margin:0 0 10px}.mute{color:var(--mute)}
+.scan{display:grid;grid-template-columns:270px 1fr;gap:16px;align-items:start}.qr{width:100%;image-rendering:pixelated;display:block}
+.drop{border:2px dashed #a9bdb4;border-radius:10px;padding:16px;text-align:center}.drop.over{background:var(--soft)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px}.wide{grid-column:span 2}
+.f label{display:block;font-size:13px;color:var(--mute);margin-bottom:3px}.f small{display:block;color:var(--warn);font-size:12.5px;margin-top:3px}
+.f.check input,.f.check select{background:var(--warnbg);border-color:#d79a2b}.ar input{direction:rtl}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.pics{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}.pics img{width:320px;max-width:100%;border-radius:8px;border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse}td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left}th{font-weight:600;color:var(--mute);font-size:13px}
+tbody tr.go{cursor:pointer}tbody tr.go:hover{background:var(--soft)}.num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;background:var(--soft);color:var(--green);border-radius:6px;padding:2px 8px;font-size:13px}.tag.warn{background:var(--warnbg);color:var(--warn)}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 18px;border-radius:9px}
+.gate{max-width:400px;margin:12vh auto}code{background:var(--soft);padding:3px 7px;border-radius:5px;user-select:all;overflow-wrap:anywhere}
+@media(max-width:800px){.scan{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style>
+<header id="top" hidden><b>Bitaqa Desk</b><button data-tab="scan">Scan</button><button data-tab="people">Customers</button><button data-tab="day">Today</button><button data-tab="setup">Setup</button><span class="sp"></span><button id="lock">Lock</button></header>
+<main id="app"></main><div id="toast" role="status" hidden></div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)],app=$('#app');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+let back=null;addEventListener('focus',()=>back&&back()); // returning from the website: show what it added
+let P,tab='scan',seen='',editing=null;
+async function api(path,method='GET',body){
+  const raw=body instanceof Blob,r=await fetch('/api/'+path,{method,body:raw?body:body&&JSON.stringify(body)}),j=await r.json();
+  if(!r.ok){if(r.status===403&&j.error==='Locked')gate(true);throw Error(j.error)}return j}
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3500)}
+const safe=fn=>async(...a)=>{try{return await fn(...a)}catch(e){toast(e.message==='Failed to fetch'?'Bitaqa Desk is not running. Start it again.':e.message)}};
+const dmy=s=>/^\d{4}-\d\d-\d\d$/.test(s||'')?s.split('-').reverse().join('/'):(s||'');
+const iso=s=>{const m=s.trim().match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/);return m?`${m[3]}-${m[2].padStart(2,0)}-${m[1].padStart(2,0)}`:s.trim()};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const F=[['Card',[['last_name_fr','Nom (French)'],['first_name_fr','Prénom (French)'],['last_name_ar','اللقب','ar'],['first_name_ar','الاسم','ar'],
+ ['nin','NIN (18 digits)'],['card_number','Card number'],['birth_date','Birth date','date'],['sex','Sex','sex'],['birth_wilaya','Birth wilaya','wilaya'],['birth_commune','Birth commune','commune'],
+ ['birth_act','Birth act no.'],['issue_date','Issued','date'],['expiry_date','Expires','date'],['blood_type','Blood type']]],
+ ['Not on the card: ask once, kept for next time',[['phone','Phone'],['email','Email'],['father_first_fr','Prénom du père'],['mother_last_fr','Nom de la mère'],['mother_first_fr','Prénom de la mère'],
+ ['father_first_ar','اسم الأب','ar'],['mother_last_ar','لقب الأم','ar'],['mother_first_ar','اسم الأم','ar'],['res_wilaya','Home wilaya','wilaya'],['res_commune','Home commune','commune'],['family_status','Family situation','family'],['profession','Profession'],['address','Address','wide'],['notes','Notes','wide']]]];
+const wOpts=v=>'<option value=""></option>'+P.wilayas.map(w=>`<option value="${w.code}" ${w.code==v?'selected':''}>${String(w.code).padStart(2,0)} ${esc(w.fr)} ${esc(w.ar)}</option>`).join('');
+// Wilayas 59-69 are newer than the commune list, so their communes are found under the old wilaya: show all.
+const cOpts=(w,v)=>{const l=P.communes.map((c,i)=>[...c,i]).filter(c=>!w||w>58||c[0]==w).sort((a,b)=>a[1].localeCompare(b[1]));
+ return '<option value=""></option>'+l.map(c=>`<option value="${c[3]}" ${c[3]===v?'selected':''}>${esc(c[1])} ${esc(c[2])}${!w||w>58?' ('+c[0]+')':''}</option>`).join('')};
+function form(v,checks={}){return F.map(([t,fs])=>`<h3>${t}</h3><div class="grid">`+fs.map(([k,l,t])=>{let c;
+  if(t==='sex')c=`<select id="${k}"><option></option><option value="M" ${v[k]==='M'?'selected':''}>M / ذكر</option><option value="F" ${v[k]==='F'?'selected':''}>F / أنثى</option></select>`;
+  else if(t==='family')c=`<select id="${k}"><option value=""></option>${[['C','Célibataire / أعزب'],['M','Marié(e) / متزوج'],['D','Divorcé(e) / مطلق'],['V','Veuf(ve) / أرمل']].map(([c,n])=>`<option value="${c}" ${v[k]===c?'selected':''}>${n}</option>`).join('')}</select>`;
+  else if(t==='wilaya')c=`<select id="${k}">${wOpts(v[k])}</select>`;
+  else if(t==='commune')c=`<select id="${k}">${cOpts(v[k.replace('commune','wilaya')],v[k])}</select>`;
+  else c=`<input id="${k}" autocomplete="off" value="${esc(t==='date'?dmy(v[k]):v[k])}" ${t==='date'?'placeholder="dd/mm/yyyy"':''}>`;
+  return `<div class="f ${t==='ar'||t==='wide'?t:''} ${checks[k]?'check':''}"><label for="${k}">${l}</label>${c}${checks[k]?`<small>${esc(checks[k])}</small>`:''}</div>`}).join('')+'</div>').join('')}
+function wire(){for(const p of ['birth','res'])$('#'+p+'_wilaya').onchange=e=>{$('#'+p+'_commune').innerHTML=cOpts(+e.target.value,null)}
+  $$('.f.check input,.f.check select').forEach(e=>e.addEventListener('change',()=>e.closest('.f').classList.remove('check')));
+  // Arabic name typed or corrected: write the Latin one too, unless a person already wrote it.
+  for(const k of ['last_name','first_name','father_first','mother_last','mother_first']){const ar=$('#'+k+'_ar'),fr=$('#'+k+'_fr'),box=fr.closest('.f');
+   let guess=box.classList.contains('check')&&/^Guessed/.test($('small',box)?.textContent)?fr.value:null;
+   ar.addEventListener('change',safe(async()=>{if(fr.value.trim()&&fr.value!==guess)return;const r=await api('latin','POST',{[k+'_ar']:ar.value}),v=r.names[k+'_fr']||'';
+    if(!fr.isConnected||fr.value.trim()&&fr.value!==guess)return;guess=fr.value=v;box.classList.toggle('check',!!v);$('small',box)?.remove();if(v)box.insertAdjacentHTML('beforeend',`<small>${esc(r.why)}</small>`)}));
+   fr.addEventListener('change',()=>box.classList.remove('check'))}}
+function collect(){const o={};for(const [,fs] of F)for(const [k,l,t] of fs){const v=$('#'+k).value;
+  o[k]=t==='wilaya'||t==='commune'?(v===''?null:+v):t==='date'?iso(v):v.trim();
+  if(t==='date'&&o[k]&&!/^\d{4}(-\d\d){0,2}$/.test(o[k]))throw Error(l+': use dd/mm/yyyy')}
+  if(o.nin&&!/^\d{18}$/.test(o.nin))throw Error('NIN must be 18 digits');return o}
+function pics(id,sides){return sides.length?`<div class="pics">${sides.map(s=>`<img alt="Card ${s}" src="/api/photo/${id}/${s}?${Date.now()}">`).join('')}</div>`:''}
+
+async function gate(setup){$('#top').hidden=true;P=null;editing=null;app.innerHTML=`<form class="panel gate"><h2>${setup?'Unlock Bitaqa Desk':'Choose a password'}</h2>
+ ${setup?'':'<p>It encrypts all customer information. If you forget it, nobody can recover the data, so write it down somewhere safe.</p>'}
+ <p><input id="pw" type="password" aria-label="Password" autocomplete="${setup?'current':'new'}-password" ${setup?'':'minlength="8"'} required></p>${setup?'':'<p><input id="pw2" type="password" placeholder="Type it again" aria-label="Password again" autocomplete="new-password" required></p>'}<button class="main">${setup?'Unlock':'Create'}</button></form>`;
+ $('#pw').focus();$('form').onsubmit=safe(async e=>{e.preventDefault();if(!setup&&$('#pw').value!==$('#pw2').value)throw Error('The two passwords are different');
+  await api(setup?'unlock':'setup','POST',{password:$('#pw').value});boot()})}
+async function boot(){const s=await api('state');if(!s.open)return gate(s.setup);P=await api('places');$('#top').hidden=false;show('scan')}
+function show(t){tab=t;editing=null;seen='';$$('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));safe({scan,people,day,setup}[t])()}
+$$('[data-tab]').forEach(b=>b.onclick=()=>{if(editing==='draft'&&!confirm('Leave this card without saving? It stays in the Scan list.'))return;show(b.dataset.tab)});
+$('#lock').onclick=safe(async()=>{await api('lock','POST');gate(true)});
+
+async function scan(){const ph=await api('phone');if(tab!=='scan')return;
+ app.innerHTML=`<div class="scan"><div class="panel"><h2>Phone camera</h2><div class="row" style="margin-bottom:10px"><button id="wifi">Wi-Fi</button><button id="usb">USB cable</button></div><div id="q"></div></div>
+ <div><div id="drafts"></div><div class="panel drop" id="drop"><b>Or drop photos here</b><p class="mute">Front first, then back</p><input type="file" id="files" accept="image/*" multiple aria-label="Choose card photos"></div></div></div>`;
+ let i=0;const draw=usb=>{const u=usb?ph.usb:ph.wifi[i%ph.wifi.length];$('#q').innerHTML=!u?'<p>No Wi-Fi or network found on this PC. Use the USB cable.</p>':`<img class="qr" alt="QR code for the phone page" src="${u.qr}"><p class="mute">${usb?'Run usb-phone.bat first, then scan.':'Scan with the phone. The first time it warns about the certificate: tap Advanced, then Proceed.'}</p>${!usb&&ph.wifi.length>1?`<button id="alt">Doesn't open? Try address ${(i+1)%ph.wifi.length+1} of ${ph.wifi.length}</button>`:''}`;
+  $('#wifi').className=usb?'':'main';$('#usb').className=usb?'main':'';if($('#alt'))$('#alt').onclick=()=>{i++;draw(false)}};
+ draw(false);$('#wifi').onclick=()=>draw(false);$('#usb').onclick=()=>draw(true);
+ const send=safe(async files=>{let job='';for(const [n,f] of [...files].slice(0,2).entries()){toast(n?'Reading the back…':'Reading the front…');const d=await api(`scan?side=${n?'back':'front'}&job=${job}`,'POST',f);job=d.id}poll()});
+ $('#files').onchange=e=>send(e.target.files);const d=$('#drop');d.ondragover=e=>{e.preventDefault();d.classList.add('over')};d.ondragleave=()=>d.classList.remove('over');d.ondrop=e=>{e.preventDefault();d.classList.remove('over');send(e.dataTransfer.files)};
+ poll()}
+let cur=null; // the card open on screen; if its other side arrives now, add it without losing what was typed
+async function poll(){if(editing==='draft'&&cur){const d=(await api('drafts')).find(x=>x.id===cur.d.id);if(!d||editing!=='draft'||d.id!==cur.d.id||JSON.stringify([d.sides,d.fields,d.checks])===cur.sig)return;
+  const mine={};for(const [,fs] of F)for(const [k] of fs)if($('#'+k).value!==cur.start[k])mine[k]=$('#'+k).value;const at=document.activeElement?.id;
+  draft(d);for(const k of Object.keys(mine).sort((a,b)=>/commune/.test(a)-/commune/.test(b))){$('#'+k).value=mine[k];$('#'+k).dispatchEvent(new Event('change'))}if(at&&$('#'+at))$('#'+at).focus();return toast('The other side arrived')}
+ if(tab!=='scan'||editing||!P||!$('#drafts'))return;const ds=await api('drafts');const sig=JSON.stringify(ds);if(sig===seen||editing||!$('#drafts'))return;seen=sig;
+ $('#drafts').innerHTML=ds.length?`<div class="panel"><h2>Waiting for you</h2><table><tbody>${ds.map(d=>`<tr class="go" data-id="${d.id}"><td><b>${esc((d.fields.last_name_fr||d.fields.last_name_ar||'New card')+' '+(d.fields.first_name_fr||d.fields.first_name_ar||''))}</b> ${d.known?'<span class="tag">Returning</span>':''}</td><td>${d.sides.includes('back')?'Front and back':'<span class="tag warn">Back missing: French name is a guess</span>'}</td><td>${Object.keys(d.checks).length} to check</td><td class="num"><button class="main">Check and save</button></td></tr>`).join('')}</tbody></table></div>`
+ :'<div class="panel"><h2>No card waiting</h2><p class="mute">Take a photo with the phone and it appears here by itself.</p></div>';
+ $$('#drafts tr').forEach(r=>r.onclick=()=>draft(ds.find(d=>d.id===r.dataset.id)))}
+setInterval(()=>poll().catch(()=>{}),1500);
+function draft(d){editing='draft';cur={d,sig:JSON.stringify([d.sides,d.fields,d.checks]),start:{}};app.innerHTML=`<form class="panel"><h2>Check the card</h2><p class="mute">Yellow boxes need a look. Compare them with the photo.</p>${pics(d.id,d.sides)}${d.sides.includes('back')?'':'<p><span class="tag warn">No back photo yet, so the French name is only a guess. Take the back and the exact spelling appears here.</span></p>'}${form(d.fields,d.checks)}
+ <div class="row" style="margin-top:18px"><button class="main">Save customer</button><button type="button" id="back">Back</button><button type="button" id="drop" class="danger">Throw away</button></div></form>`;wire();for(const [,fs] of F)for(const [k] of fs)cur.start[k]=$('#'+k).value;
+ ($('.f.check input,.f.check select')||$('#phone')).focus();
+ $('form').onsubmit=safe(async e=>{e.preventDefault();const p=await api(`drafts/${d.id}/save`,'POST',collect());toast('Saved. Open the extension to fill a form.');person(p.id)});
+ $('#back').onclick=()=>show('scan');$('#drop').onclick=safe(async()=>{if(confirm('Throw this scan away?')){await api('drafts/'+d.id,'DELETE');show('scan')}})}
+
+async function people(){app.innerHTML=`<div class="panel"><div class="row"><input id="s" style="flex:1" placeholder="Search name, NIN, card number or phone" aria-label="Search"><button id="add">Add by hand</button></div><div id="list" style="margin-top:12px"></div></div>`;
+ const load=safe(async()=>{const r=await api('people?q='+encodeURIComponent($('#s').value));$('#list').innerHTML=r.rows.length?`<table><thead><tr><th>Name</th><th>الاسم</th><th>Born</th><th>Phone</th><th>Card</th></tr></thead><tbody>${r.rows.map(p=>`<tr class="go" tabindex="0" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td dir="rtl">${esc(p.name_ar)}</td><td>${dmy(p.birth_date)}</td><td>${esc(p.phone)}</td><td>${p.expiry_date&&p.expiry_date<today()?'<span class="tag warn">Expired</span>':dmy(p.expiry_date)}</td></tr>`).join('')}</tbody></table><p class="mute" style="margin-top:10px">${r.count} customers in total</p>`:'<p class="mute">Nobody found.</p>';
+  $$('#list tr.go').forEach(r=>{r.onclick=()=>person(r.dataset.id);r.onkeydown=e=>e.key==='Enter'&&person(r.dataset.id)})});
+ $('#s').oninput=load;$('#s').focus();$('#add').onclick=()=>{editing='new';app.innerHTML=`<form class="panel"><h2>New customer</h2>${form({})}<p style="margin-top:18px"><button class="main">Save customer</button></p></form>`;wire();$('form').onsubmit=safe(async e=>{e.preventDefault();person((await api('people','POST',collect())).id)})};load()}
+const person=safe(async id=>{const p=await api('people/'+id);editing='person';tab='people';$$('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab==='people'));
+ app.innerHTML=`<div class="panel"><h2>${esc(p.last_name_fr||p.last_name_ar)} ${esc(p.first_name_fr||p.first_name_ar)}</h2>${p.expiry_date&&p.expiry_date<today()?'<p><span class="tag warn">This card is expired</span></p>':''}
+ <form id="v" class="row"><input id="service" list="sv" placeholder="Service done" aria-label="Service done" style="flex:2;min-width:180px" required><datalist id="sv"></datalist><input id="price" type="number" min="0" step="any" placeholder="Price DA" aria-label="Price in DA" style="width:120px"><button class="main">Add service</button>${p.photos.length?'<button type="button" id="pr">Print card copy</button>':''}</form>
+ ${p.visits.length?`<table style="margin-top:12px"><tbody>${p.visits.slice().reverse().map(v=>`<tr><td>${new Date(v.at*1e3).toLocaleString('fr-DZ',{dateStyle:'short',timeStyle:'short'})}</td><td>${esc(v.service)}</td><td class="num">${v.price} DA</td><td class="num"><button class="danger" data-v="${v.id}">Remove</button></td></tr>`).join('')}</tbody></table>`:''}</div>
+ <form class="panel" id="e">${form(p)}<div class="row" style="margin-top:18px"><button class="main">Save changes</button><button type="button" id="del" class="danger">Delete customer</button></div></form>`;wire();
+ $('#sv').innerHTML=(JSON.parse(localStorage.services||'[]')).map(s=>`<option value="${esc(s)}">`).join('');
+ $('#v').onsubmit=safe(async e=>{e.preventDefault();const s=$('#service').value.trim();await api(`people/${id}/visit`,'POST',{service:s,price:$('#price').value||0});localStorage.services=JSON.stringify([...new Set([s,...JSON.parse(localStorage.services||'[]')])].slice(0,40));toast('Added');person(id)});
+ $$('[data-v]').forEach(b=>b.onclick=safe(async()=>{if(confirm('Remove this service?')){await api(`people/${id}/visit/${b.dataset.v}`,'DELETE');person(id)}}));
+ if($('#pr'))$('#pr').onclick=()=>open('/print/'+id);const raw=()=>Object.fromEntries(F.flatMap(([,fs])=>fs.map(([k])=>[k,$('#'+k).value]))),first=raw();
+ // Send only what was changed here: the extension may have saved a phone number meanwhile.
+ const changed=()=>{const now=raw();return Object.fromEntries(Object.entries(collect()).filter(([k])=>now[k]!==first[k]))};
+ $('#e').onsubmit=safe(async e=>{e.preventDefault();await api('people/'+id,'PUT',changed());toast('Saved');person(id)});
+ back=safe(async()=>{if(editing!=='person'||!$('#e')||$('#service').value)return;let c;try{c=changed()}catch{return}if(Object.keys(c).length)return;
+  const n=await api('people/'+id);if(n.updated!==p.updated&&editing==='person'&&!$('#service').value)person(id)});
+ $('#del').onclick=safe(async()=>{if(confirm('Delete this customer and their history? This cannot be undone.')){await api('people/'+id,'DELETE');show('people')}});scrollTo(0,0)});
+async function day(){app.innerHTML=`<div class="panel"><div class="row"><h2 style="flex:1;margin:0">Services</h2><input type="date" id="d" value="${today()}" style="width:auto" aria-label="Day"></div><div id="rows" style="margin-top:12px"></div></div>`;
+ const load=safe(async()=>{const r=await api('day?d='+$('#d').value);$('#rows').innerHTML=r.rows.length?`<table><thead><tr><th>Time</th><th>Customer</th><th>Service</th><th class="num">Price</th></tr></thead><tbody>${r.rows.map(v=>`<tr class="go" data-id="${v.person}"><td>${new Date(v.at*1e3).toLocaleTimeString('fr-DZ',{timeStyle:'short'})}</td><td>${esc(v.name)}</td><td>${esc(v.service)}</td><td class="num">${v.price} DA</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="3">Total</th><th class="num">${r.total} DA</th></tr></tfoot></table>`:'<p class="mute">No services on this day.</p>';$$('#rows .go').forEach(t=>t.onclick=()=>person(t.dataset.id))});$('#d').onchange=load;load()}
+async function setup(){const ph=await api('phone');app.innerHTML=`<div class="panel"><h2>Browser extension</h2><p>Paste this connection key into the extension once:</p><p><code>${esc(ph.ext_key)}</code></p></div>
+ <div class="panel"><h2>Backup</h2><p>Saves an encrypted copy. Put it on a USB stick. It opens only with your password.</p><a href="/api/backup"><button type="button" class="main">Save a backup</button></a></div>
+ <div class="panel"><h2>Phone link</h2><p>If someone else scanned the QR code, make a new one. The old link stops working.</p><button id="rs">Make a new link</button></div>`;
+ $('#rs').onclick=safe(async()=>{await api('phone/reset','POST');toast('Done. Scan the new QR code.')})}
+safe(boot)();
+</script></html>

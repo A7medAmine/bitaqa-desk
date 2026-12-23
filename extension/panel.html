@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Bitaqa Fill</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;padding:14px;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#16241f;background:#f1f5f2}
+button,input,select{font:inherit;color:inherit}input,select{width:100%;padding:8px;border:1px solid #b9c8c1;border-radius:7px;background:#fff}
+button{border:1px solid #d5dfda;background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer}button:hover{border-color:#14614a}
+button.main{background:#14614a;border-color:#14614a;color:#fff;font-weight:600;width:100%;padding:12px;font-size:15px}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid #2f8f70;outline-offset:1px}#list{display:grid;gap:6px;margin:10px 0}.p{text-align:left;width:100%}.p small{display:block;color:#5b6d66}.p.on{border:2px solid #14614a;background:#e2efe9}
+.box{background:#fff;border:1px solid #d5dfda;border-radius:10px;padding:12px;margin-top:12px}.box p{margin:0 0 8px}.warn{background:#fff3d6;border-color:#d79a2b}ul{margin:4px 0 0;padding-left:18px}
+.copy{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center}.copy span{overflow-wrap:anywhere}.copy small{color:#5b6d66;display:block}.copy button{padding:4px 9px}summary{cursor:pointer;font-weight:600}
+</style>
+<div id="msg" class="box warn" role="status" hidden></div>
+<form id="connect" class="box" hidden><p><b>Connect to Bitaqa Desk</b></p><p>Copy the key from its Setup tab.</p><p><input id="key" aria-label="Connection key" autocomplete="off"></p><button class="main">Connect</button></form>
+<div id="ready" hidden>
+ <input id="q" placeholder="Search customer" aria-label="Search customer"><div id="list"></div>
+ <button id="fill" class="main" disabled>Fill this page</button>
+ <div id="result" class="box" hidden></div>
+ <div id="keep" class="box" role="status" hidden></div>
+ <details class="box"><summary>Copy one value</summary><div id="values" class="copy" style="margin-top:8px"></div></details>
+ <details class="box"><summary>Wrong or missed field?</summary><p style="margin-top:8px">Teach this page once. It is remembered for next time.</p>
+  <p><select id="what" aria-label="Information to put in the field"></select></p><button id="teach">Now click the field on the page</button> <button id="forget">Forget this page</button></details>
+</div>
+<script src="panel.js"></script></html>

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Bitaqa Fill",
+  "version": "1.5",
+  "description": "Fills website forms from your local Bitaqa Desk. Talks only to this PC.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "scripting", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1:8777/*", "https://*.dz/*", "http://*.dz/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["https://*.dz/*", "http://*.dz/*"], "js": ["fill.js"], "all_frames": true }],
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "Bitaqa Fill" },
+  "content_security_policy": { "extension_pages": "default-src 'self'; connect-src http://127.0.0.1:8777; style-src 'self' 'unsafe-inline'" }
+}

@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bitaqa camera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;gap:14px;padding:18px;
+font:17px/1.4 system-ui,sans-serif;background:#10261f;color:#eef5f1}
+h1{font-size:20px;margin:0}label{flex:1;min-height:170px;border-radius:18px;background:#1b3b31;border:2px solid #2f5b4d;display:flex;
+flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:22px;font-weight:650;text-align:center;padding:14px}
+label small{font-size:15px;font-weight:400;color:#b7cfc5}label.next{background:#f2c14e;color:#1d1a10;border-color:#f2c14e}label.next small{color:#4b3f1a}
+label.done{border-color:#5fd39a}label.bad{border-color:#ff8f7a}label.busy{opacity:.65;pointer-events:none}
+input{position:absolute;opacity:0;width:1px;height:1px}label:focus-within{outline:3px solid #fff}
+button{font:inherit;padding:15px;border-radius:14px;border:1px solid #2f5b4d;background:none;color:inherit}
+</style>
+<h1>Take the card photo</h1>
+<label id="front" class="next"><span>Front</span><small>Fill the frame, no glare</small><input type="file" accept="image/*" capture="environment"></label>
+<label id="back"><span>Back</span><small>The 3 code lines must be sharp</small><input type="file" accept="image/*" capture="environment"></label>
+<button id="new">Next customer</button>
+<script>
+let job='';const $=i=>document.getElementById(i);
+function say(side,cls,text){const e=$(side);e.className=cls;e.querySelector('small').textContent=text}
+async function shrink(file){ // also turns the photo upright and converts iPhone HEIC to JPEG
+  const b=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,2600/Math.max(b.width,b.height)),c=document.createElement('canvas');
+  c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.92))}
+for(const side of ['front','back'])$(side).querySelector('input').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;say(side,'busy','Reading…');
+  try{let body=f;try{body=await shrink(f)}catch{}
+    const r=await fetch(location.pathname.replace(/\/$/,'')+'/photo?side='+side+'&job='+job,{method:'POST',body}),j=await r.json();
+    if(!r.ok)throw Error(j.error);
+    job=j.job;say(side,'done','Done. Tap to take it again');
+    if(!j.sides.includes('back'))$('back').className='next';
+  }catch(e){say(side,'bad',e.message==='Failed to fetch'?"Can't reach the PC. Same Wi-Fi?":e.message)}};
+$('new').onclick=()=>{job='';say('front','next','Fill the frame, no glare');say('back','','The 3 code lines must be sharp')};
+</script></html>
