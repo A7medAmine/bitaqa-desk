@@ -1,0 +1,71 @@
+# Push a tag such as v1.2.0 to build the installer and publish it, with the browser extension as a zip.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: The tag must match the version in setup/installer.iss
+        run: |
+          $version = [regex]::Match((Get-Content setup/installer.iss -Raw), '#define Version "([^"]+)"').Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "Tag is $env:TAG but setup/installer.iss says $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { throw "Inno Setup could not be installed" }
+          }
+
+      - name: Build the installer
+        shell: cmd
+        run: call setup\build.bat
+
+      - name: Tests
+        run: |
+          build\venv\Scripts\python -m pip install -q pytest
+          build\venv\Scripts\python -m pytest tests -q
+          if ($LASTEXITCODE) { throw "Tests failed" }
+
+      - name: The built program must read the fake card
+        run: |
+          $p = Start-Process build\dist\BitaqaDesk\BitaqaDesk.exe -ArgumentList "--selftest", "build\selftest.txt" -Wait -PassThru
+          $result = Get-Content build\selftest.txt -Raw -Encoding utf8
+          $result
+          if ($p.ExitCode -or $result -notmatch "Reading works\.") { throw "The built program misread the fake card" }
+
+      - name: Zip the browser extension
+        run: |
+          $ext = (Get-Content extension/manifest.json -Raw | ConvertFrom-Json).version
+          Compress-Archive -Path extension\* -DestinationPath "build\BitaqaFill-Extension-$ext.zip"
+
+      - name: Publish
+        run: |
+          # checkout keeps only the commit behind the tag; the notes are the text of the tag itself
+          git fetch --quiet --force origin "refs/tags/${env:TAG}:refs/tags/${env:TAG}"
+          git tag --list --format="%(contents)" $env:TAG | Set-Content build\notes.md -Encoding utf8
+          $files = Get-ChildItem "build\BitaqaDesk-Setup-$env:VERSION.exe", "build\BitaqaFill-Extension-*.zip"
+          gh release create $env:TAG $files.FullName --verify-tag --title "Bitaqa Desk $env:VERSION" --notes-file build\notes.md
+          if ($LASTEXITCODE) { throw "The release could not be published" }
