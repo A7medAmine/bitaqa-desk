@@ -10,11 +10,14 @@ import logging
 import os
 import secrets
 import socket
+import sqlite3
 import ssl
+import sys
 import threading
 import time
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
+from functools import cached_property, lru_cache
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,12 +25,23 @@ from urllib.parse import parse_qs, urlsplit
 
 import segno
 
-from . import latin, netguard, reader, typed
+from . import latin, netguard
 from .vault import Vault
+# reader and typed are imported where they are used: they load the card reading libraries, and the page
+# should not wait for those.
 
 ROOT = Path(__file__).resolve().parent.parent
-WEB, DATA = ROOT / "web", ROOT / "data"
-DESK, WIFI, USB = 8777, 8778, 8779
+WEB = ROOT / "web"
+INSTALLED = getattr(sys, "frozen", False)  # running from Setup.exe, not from the source folder
+# Installed: customers live apart from the program, so updating or removing it never touches them.
+DATA = Path(os.environ.get("BITAQA_DATA") or
+            (Path(os.environ["LOCALAPPDATA"]) / "Bitaqa Desk" if INSTALLED else ROOT / "data"))
+EXTENSION = (Path(sys.executable).parent if INSTALLED else ROOT) / "extension"
+DESK = int(os.environ.get("BITAQA_PORT") or 8777)  # another port is only for testing
+WIFI, USB = DESK + 1, DESK + 2
+PAIR_LIFE = 120
+STATIC = {"desk.css": "text/css", "desk.js": "text/javascript", "icon.ico": "image/x-icon", "icons.svg": "image/svg+xml",
+          "latin.woff2": "font/woff2", "arabic.woff2": "font/woff2"}
 MAX_BODY = 25_000_000
 IDLE_LOCK = 30 * 60      # lock after 30 minutes without use
 PHOTO_LIFE = 2 * 60 * 60  # card photos live in memory only, 2 hours at most
@@ -47,16 +61,26 @@ class App:
     def __init__(self, data: Path = DATA) -> None:
         self.data = data
         self.vault = Vault(data / "customers.db")
-        self.reader = reader.Reader(ROOT / "templates" / "dz_id_front.json")
         self.drafts: dict[str, dict] = {}
         self.photos: dict[str, dict] = {}
         self.sessions: set[str] = set()
         self.last_use = time.time()
+        self.pairing: dict | None = None
+        self.phone_seen = 0.0  # when a phone last opened the camera page or sent a photo
         self.guard = threading.RLock()
         self.config_path = data / "config.json"
         self.config = (json.loads(self.config_path.read_text()) if self.config_path.exists() else
                        {"phone_token": secrets.token_urlsafe(18), "ext_key": secrets.token_urlsafe(18)})
         self.save_config()
+
+    @cached_property
+    def reader(self):
+        from . import reader
+        return reader.Reader(ROOT / "templates" / "dz_id_front.json")
+
+    def wake(self) -> None:
+        """Someone opened the page: get card reading ready in the background."""
+        threading.Thread(target=lambda: self.reader.warm(), daemon=True).start()
 
     def save_config(self) -> None:
         self.config_path.write_text(json.dumps(self.config))
@@ -67,6 +91,8 @@ class App:
             self.sessions.clear()
             self.drafts.clear()
             self.photos.clear()
+        if "reader" in self.__dict__:  # loaded
+            self.reader.rest()
 
     def tidy(self) -> None:
         now = time.time()
@@ -79,9 +105,11 @@ class App:
     def scan(self, data: bytes, side: str, job: str | None) -> dict:
         if not self.vault.unlocked:
             raise PermissionError("The desk app is locked. Unlock it on the PC first.")
+        from . import reader
         img = reader.decode(data)
         fields, checks = self.reader.front(img) if side == "front" else self.reader.back(img)
-        flat = reader.printable(img, self.reader.template if side == "front" else None)
+        name_strip = fields.pop("name_strip", None)
+        flat = fields.pop("flat", None) or reader.printable(img)
         with self.guard:
             if not self.vault.unlocked:
                 raise PermissionError("The desk app is locked.")
@@ -121,7 +149,11 @@ class App:
             d["guess"] = latin.suggest(d["fields"], self.vault.people.values())
             for k, v in d["guess"].items():
                 d["fields"][k], d["checks"][k] = v, latin.ALWAYS
-            self.photos.setdefault(d["id"], {"at": time.time()})[side] = flat
+            kept = self.photos.setdefault(d["id"], {"at": time.time()})
+            kept[side] = flat
+            if name_strip:
+                kept["names"] = name_strip
+            d["pictures"] = [k for k in kept if k != "at"]
             return d
 
     def save_draft(self, did: str, fields: dict) -> dict:
@@ -137,6 +169,46 @@ class App:
             if did in self.photos:
                 self.photos[saved["id"]] = self.photos.pop(did)
             return saved
+
+    def pair(self, nonce: str) -> dict:
+        """The extension asks to connect. A person says yes in the desk app, then it gets the key once."""
+        if not 20 <= len(nonce) <= 100:
+            raise ValueError("Bad request")
+        with self.guard:
+            p = self.pairing
+            if not p or p["nonce"] != nonce or time.time() - p["at"] > PAIR_LIFE:
+                p = self.pairing = {"nonce": nonce, "code": f"{secrets.randbelow(10000):04d}",
+                                    "at": time.time(), "answer": None}
+            if p["answer"] is None:
+                return {"code": p["code"]}
+            self.pairing = {**p, "at": 0}
+            if not p["answer"]:
+                raise ValueError("Refused in Bitaqa Desk")
+            return {"key": self.config["ext_key"]}
+
+    def restore(self, data: bytes) -> None:
+        """Put a backup in place. Only on a fresh install, so it can never replace existing customers."""
+        with self.guard:
+            if self.vault.is_setup:
+                raise ValueError("This PC already has customers. Nothing was changed.")
+            new = self.data / "restore.tmp"
+            new.write_bytes(data)
+            try:
+                db = sqlite3.connect(new)
+                try:
+                    good = (db.execute("SELECT count(*) FROM meta WHERE k IN ('salt', 'key')").fetchone()[0] == 2
+                            and db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                            and db.execute("SELECT count(*) FROM people").fetchone() is not None)
+                finally:
+                    db.close()
+            except sqlite3.DatabaseError:
+                good = False
+            if not good:
+                new.unlink()
+                raise ValueError("That file is not a Bitaqa Desk backup")
+            self.vault.db.close()
+            os.replace(new, self.vault.path)
+            self.vault = Vault(self.vault.path)
 
     def visit(self, pid: str, service: str, price: float) -> dict:
         with self.guard:
@@ -224,7 +296,7 @@ class Base(BaseHTTPRequestHandler):
         if not isinstance(body, bytes):
             body = (json.dumps(body, ensure_ascii=False) if ctype == "application/json" else body).encode()
         self.send_response(status)
-        self.send_header("Content-Type", ctype + ("" if ctype.startswith("image") else "; charset=utf-8"))
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text", "application/json")) else ""))
         self.send_header("Content-Length", str(len(body)))
         for k, v in {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                      "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -233,6 +305,10 @@ class Base(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def static(self, name: str) -> None:
+        kind = STATIC[name]
+        self.reply((WEB / "fonts" / name if name.endswith("woff2") else WEB / name).read_bytes(), ctype=kind)
 
     def body(self) -> bytes:
         n = int(self.headers.get("Content-Length") or 0)
@@ -258,7 +334,7 @@ class Base(BaseHTTPRequestHandler):
             self.close_connection = True
         except Exception:
             logging.exception("Unexpected error")
-            self.reply({"error": "Something went wrong. See the black window for details."}, 500)
+            self.reply({"error": "Something went wrong. Please try again."}, 500)
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
@@ -270,8 +346,12 @@ class Phone(Base):
         if len(path) < 2 or path[0] != "p" or \
                 not secrets.compare_digest(path[1].encode(), self.app.config["phone_token"].encode()):
             raise KeyError
+        self.app.phone_seen = time.time()
+        if method == "GET" and len(path) == 3 and path[2] in ("latin.woff2",):
+            return self.static(path[2])
         if method == "GET" and len(path) == 2:
-            return self.reply((WEB / "phone.html").read_bytes(), ctype="text/html")
+            page = (WEB / "phone.html").read_text(encoding="utf-8").replace("TOKEN", f"/p/{path[1]}")
+            return self.reply(page, ctype="text/html")
         if method == "POST" and path[2:] == ["photo"]:
             side = "back" if self.q.get("side") == "back" else "front"
             d = self.app.scan(self.raw, side, self.q.get("job"))
@@ -293,10 +373,16 @@ class Desk(Base):
 
         if method == "GET" and not path:
             return self.reply((WEB / "desk.html").read_bytes(), ctype="text/html")
+        if method == "GET" and len(path) == 2 and path[0] == "static":
+            return self.static(path[1])
         cookie = SimpleCookie(self.headers.get("Cookie") or "").get("desk")
         signed_in = app.vault.unlocked and cookie is not None and cookie.value in app.sessions
         if path == ["api", "state"]:
+            app.wake()
             return self.reply({"setup": app.vault.is_setup, "open": signed_in})
+        if method == "POST" and path == ["api", "restore"]:
+            app.restore(self.raw)
+            return self.reply({"ok": True})
         if method == "POST" and path in (["api", "setup"], ["api", "unlock"]):
             password = json.loads(self.raw)["password"]
             if path[1] == "setup":
@@ -310,7 +396,7 @@ class Desk(Base):
             return self.reply({"ok": True}, Set_Cookie=f"desk={token}; HttpOnly; SameSite=Strict; Path=/")
         if not signed_in:
             raise PermissionError("Locked")
-        if path != ["api", "drafts"] or method != "GET":  # the page polls this one by itself
+        if path not in (["api", "drafts"], ["api", "pair"]) or method != "GET":  # the page polls these by itself
             app.last_use = time.time()
         self.signed_in(method, path)
 
@@ -321,16 +407,31 @@ class Desk(Base):
             case ("POST", "api", "lock"):
                 app.lock()
                 self.reply({"ok": True})
+            case ("GET", "api", "pair"):
+                p = app.pairing
+                self.reply({"code": p["code"] if p and p["answer"] is None and time.time() - p["at"] < PAIR_LIFE else None})
+            case ("POST", "api", "pair"):
+                with app.guard:
+                    if app.pairing and app.pairing["code"] == data.get("code"):
+                        app.pairing["answer"] = bool(data.get("yes"))
+                self.reply({"ok": True})
+            case ("POST", "api", "open-extension"):
+                os.startfile(EXTENSION)
+                self.reply({"ok": True})
             case ("GET", "api", "places"):
+                from . import reader
                 self.reply({"wilayas": [{"code": w["code"], "fr": w["fr"], "ar": w["ar"]}
                                         for w in reader.wilayas().values()],
-                            "communes": [[c["wilaya"], c["fr"], c["ar"]] for c in reader.communes()]})
+                            "communes": [[c["wilaya"], c["fr"], c["ar"]] for c in reader.communes()],
+                            # where each piece of information is printed on the front, as fractions
+                            "boxes": {k: f.box for k, f in app.reader.template.fields.items()}})
             case ("GET", "api", "phone"):
                 token = app.config["phone_token"]
                 urls = [f"https://{ip}:{WIFI}/p/{token}" for ip in lan_ips()]
                 usb = f"http://localhost:{USB}/p/{token}"
                 self.reply({"wifi": [{"url": u, "qr": qr(u)} for u in urls],
-                            "usb": {"url": usb, "qr": qr(usb)}, "ext_key": app.config["ext_key"]})
+                            "usb": {"url": usb, "qr": qr(usb)}, "seen": app.phone_seen, "last_backup": app.config.get("last_backup"),
+                            "ext_path": str(EXTENSION), "ext_key": app.config["ext_key"]})
             case ("POST", "api", "phone", "reset"):
                 app.config["phone_token"] = secrets.token_urlsafe(18)
                 app.save_config()
@@ -354,7 +455,7 @@ class Desk(Base):
             case ("POST", "api", "people"):
                 self.reply(vault.save(only_fields(data)))
             case ("GET", "api", "people", pid):
-                self.reply({**vault.people[pid], "photos": [s for s in ("front", "back")
+                self.reply({**vault.people[pid], "photos": [s for s in ("front", "back", "names")
                                                             if s in app.photos.get(pid, {})]})
             case ("PUT", "api", "people", pid):
                 self.reply(vault.save({**vault.people[pid], **only_fields(data)}))
@@ -372,7 +473,7 @@ class Desk(Base):
                 self.reply(vault.save({**p, "visits": [v for v in p["visits"] if v["id"] != vid]}))
             case ("GET", "api", "day"):
                 self.reply(app.day(date.fromisoformat(self.q.get("d") or date.today().isoformat())))
-            case ("GET", "api", "photo", pid, ("front" | "back") as side):
+            case ("GET", "api", "photo", pid, ("front" | "back" | "names") as side):
                 self.reply(app.photos[pid][side], ctype="image/jpeg")
             case ("GET", "print", pid):
                 sides = [s for s in ("front", "back") if s in app.photos.get(pid, {})]
@@ -384,6 +485,8 @@ class Desk(Base):
                            "object-fit:contain;margin:0 auto 12mm}</style>" + imgs +
                            "<script>onload=()=>print()</script>", ctype="text/html")
             case ("GET", "api", "backup"):
+                app.config["last_backup"] = time.time()
+                app.save_config()
                 name = f"bitaqa-backup-{date.today().isoformat()}.db"
                 self.reply(vault.backup(), ctype="application/octet-stream",
                            Content_Disposition=f'attachment; filename="{name}"')
@@ -392,6 +495,11 @@ class Desk(Base):
 
     def extension(self, method: str, path: list[str]) -> None:
         app = self.app
+        nonce = self.headers.get("X-Bitaqa-Pair")  # a website can't send this header here, only an extension can
+        if nonce and method == "POST" and path == ["pair"]:
+            if not app.vault.unlocked:
+                raise PermissionError("Locked")
+            return self.reply(app.pair(nonce))
         key = self.headers.get("X-Bitaqa-Key") or ""
         if not secrets.compare_digest(key.encode(), app.config["ext_key"].encode()):
             raise PermissionError("Wrong connection key")
@@ -401,9 +509,11 @@ class Desk(Base):
             case ("GET", "people"):
                 self.reply([brief(p) for p in app.vault.search(self.q.get("q", ""), 12)])
             case ("GET", "person", pid):
+                from . import reader
                 app.last_use = time.time()
                 self.reply(reader.fill_profile(app.vault.people[pid]))
             case ("POST", "person", pid):  # typed on a website: only what the card doesn't hold
+                from . import typed
                 data = json.loads(self.raw)
                 with app.guard:
                     if pid not in app.vault.people:
@@ -423,6 +533,7 @@ class Desk(Base):
                 raise KeyError
 
 
+@lru_cache(maxsize=16)
 def qr(text: str) -> str:
     return segno.make(text, error="m").svg_data_uri(scale=6, border=2)
 
@@ -452,16 +563,19 @@ def start(app: App) -> list[Server]:
         server.tls = tls
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
+    threading.Thread(target=keep_tidy, args=(app,), daemon=True).start()
     return servers
+
+
+def keep_tidy(app: App) -> None:
+    """Lock an unused app on time even when no page is open to ask for anything."""
+    while True:
+        time.sleep(30)
+        app.tidy()
 
 
 def main() -> None:
     netguard.enable()
-    try:
-        import onnxruntime
-        onnxruntime.disable_telemetry_events()
-    except Exception:
-        pass
     url = f"http://127.0.0.1:{DESK}"
     try:
         start(App())

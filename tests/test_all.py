@@ -79,3 +79,38 @@ def test_internet_is_blocked():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parent.parent)
     assert out.stdout.strip() == "blocked"
     assert netguard.is_local("192.168.1.5") and not netguard.is_local("example.com")
+
+
+def test_the_server_starts_without_loading_card_reading(tmp_path):
+    import subprocess, sys
+    code = ("import sys, pathlib; from app.server import App; App(pathlib.Path(sys.argv[1]))\n"
+            "print([m for m in ('cv2', 'numpy', 'onnxruntime', 'rapidocr') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True,
+                         cwd=Path(__file__).parent.parent)
+    assert out.stdout.strip() == "[]", out.stderr
+
+
+@pytest.mark.parametrize("turn", [None, 0, 1, 2])  # cv2.ROTATE_90_CLOCKWISE, ROTATE_180, ROTATE_90_COUNTERCLOCKWISE
+def test_boxes_turn_with_the_photo(turn):
+    import cv2
+    import numpy as np
+    upright = np.zeros((300, 500, 3), np.uint8)
+    corners = np.float32([[[40, 60], [200, 60], [200, 90], [40, 90]]])
+    upright[60:90, 40:200] = 255
+    # Photograph it turned the other way, then turn photo and box back.
+    back = {None: None, 0: 2, 1: 1, 2: 0}[turn]
+    img, boxes = reader.turned(upright, corners, back)
+    img, boxes = reader.turned(img, boxes, turn)
+    assert np.allclose(boxes, corners) and (img == upright).all()
+    if turn is not None:
+        shot, there = reader.turned(upright, corners, back)
+        x, y = there[0].min(axis=0).astype(int), there[0].max(axis=0).astype(int)
+        assert shot[x[1]:y[1], x[0]:y[0]].all() and shot.sum() == upright.sum()
+
+
+def test_only_the_code_lines_are_read_in_a_quick_look():
+    import numpy as np
+    line = lambda x, y, w: [[x, y], [x + w, y], [x + w, y + 30], [x, y + 30]]
+    boxes = np.float32([line(50, 20, 700), line(50, 100, 200), line(50, 300, 900), line(50, 350, 900),
+                        line(50, 400, 300), line(400, 402, 560)])  # the name line came in two pieces
+    assert reader.code_lines(boxes)[:, 0, 1].tolist() == [300, 350, 400, 402]

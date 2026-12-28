@@ -76,7 +76,10 @@ def main() -> int:
     r = Reader(ROOT / "templates" / "dz_id_front.json")
     draft, checks = {}, {}
     for side, img in (("front", fake_front(r.template)), ("back", fake_back())):
-        merge(draft, checks, side, *getattr(r, side)(img))
+        fields, check = getattr(r, side)(img)
+        fields.pop("name_strip", None)
+        fields.pop("flat", None)
+        merge(draft, checks, side, fields, check)
     want = {"nin": FAKE["nin"], "card_number": FAKE["card_number"], "birth_date": "1998-03-04",
             "last_name_fr": "BENALI", "first_name_fr": "YACINE", "last_name_ar": "بن علي",
             "birth_wilaya": 17}

@@ -1,33 +1,45 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bitaqa camera</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;gap:14px;padding:18px;
-font:17px/1.4 system-ui,sans-serif;background:#10261f;color:#eef5f1}
-h1{font-size:20px;margin:0}label{flex:1;min-height:170px;border-radius:18px;background:#1b3b31;border:2px solid #2f5b4d;display:flex;
-flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:22px;font-weight:650;text-align:center;padding:14px}
-label small{font-size:15px;font-weight:400;color:#b7cfc5}label.next{background:#f2c14e;color:#1d1a10;border-color:#f2c14e}label.next small{color:#4b3f1a}
-label.done{border-color:#5fd39a}label.bad{border-color:#ff8f7a}label.busy{opacity:.65;pointer-events:none}
-input{position:absolute;opacity:0;width:1px;height:1px}label:focus-within{outline:3px solid #fff}
-button{font:inherit;padding:15px;border-radius:14px;border:1px solid #2f5b4d;background:none;color:inherit}
+@font-face{font-family:Hyper;src:url(TOKEN/latin.woff2) format("woff2");font-weight:200 800}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:flex;flex-direction:column;gap:14px;padding:18px 18px max(18px,env(safe-area-inset-bottom));font:18px/1.4 Hyper,system-ui,sans-serif;background:#f4f5f7;color:#141a26;max-width:560px;margin-inline:auto}
+h1{font-size:26px;line-height:1.2;margin:0;font-weight:700}
+label{position:relative;display:block;aspect-ratio:856/540;border-radius:3.7%/5.9%;overflow:hidden;background:#fff;border:2px dashed #c5ccd7}
+label>div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:4px;padding:18px}
+label b{font-size:30px;line-height:1.15}label small{font-size:17px;color:#5b6576}
+label img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+label.next{background:#1d5be0;border-color:#1d5be0;color:#fff}label.next small{color:#dbe6ff}
+label.shot>div{place-content:end stretch;padding:0;text-align:left}label.shot>div>span{background:#fffffff2;color:#141a26;padding:9px 14px;display:block}
+label.shot b{font-size:18px}label.shot small{display:block;color:#5b6576}
+label.done,label.bad{border-style:solid}label.done{border-color:#0f7a55}label.bad{border-color:#c4292f}label.bad small{color:#a11d23;font-weight:600}
+label.busy{pointer-events:none}label.busy::after{content:"";position:absolute;inset:0 auto 0 0;width:5px;background:#1d5be0;box-shadow:0 0 24px 10px #1d5be080;animation:r 1.3s ease-in-out infinite alternate}
+@keyframes r{from{left:2%}to{left:97%}}
+@media(prefers-reduced-motion:reduce){label.busy::after{animation:none;left:0;width:100%;opacity:.25;box-shadow:none}}
+input{position:absolute;opacity:0;width:1px;height:1px}label:focus-within{outline:4px solid #1d5be0;outline-offset:3px}
+button{font:inherit;font-weight:600;padding:16px;border-radius:8px;border:1px solid #c5ccd7;background:#fff;color:inherit;margin-top:auto}
+button.main{background:#1d5be0;border-color:#1d5be0;color:#fff}
 </style>
-<h1>Take the card photo</h1>
-<label id="front" class="next"><span>Front</span><small>Fill the frame, no glare</small><input type="file" accept="image/*" capture="environment"></label>
-<label id="back"><span>Back</span><small>The 3 code lines must be sharp</small><input type="file" accept="image/*" capture="environment"></label>
+<h1 id="title">Take the front of the card</h1>
+<label id="front" class="next"><div><span><b>Front</b><br><small>Fill the frame, no glare</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the front"></label>
+<label id="back"><div><span><b>Back</b><br><small>The 3 code lines must be sharp</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the back"></label>
 <button id="new">Next customer</button>
 <script>
 let job='';const $=i=>document.getElementById(i);
-function say(side,cls,text){const e=$(side);e.className=cls;e.querySelector('small').textContent=text}
+const title=()=>{const f=$('front').classList.contains('done'),b=$('back').classList.contains('done');$('title').textContent=f&&b?'Done. Look at the PC.':f?'Now take the back':'Take the front of the card';$('new').className=f&&b?'main':''};
+function say(side,cls,text){const e=$(side);e.className=cls+(e.querySelector('img')?' shot':'');e.querySelector('small').textContent=text;title()}
+function picture(side,blob){const e=$(side);e.querySelector('img')?.remove();if(blob){const i=new Image();i.alt='';i.src=URL.createObjectURL(blob);e.prepend(i)}}
 async function shrink(file){ // also turns the photo upright and converts iPhone HEIC to JPEG
   const b=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,2600/Math.max(b.width,b.height)),c=document.createElement('canvas');
   c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
   return new Promise(r=>c.toBlob(r,'image/jpeg',.92))}
 for(const side of ['front','back'])$(side).querySelector('input').onchange=async ev=>{
   const f=ev.target.files[0];ev.target.value='';if(!f)return;say(side,'busy','Reading…');
-  try{let body=f;try{body=await shrink(f)}catch{}
+  try{let body=f;try{body=await shrink(f)}catch{}picture(side,body);say(side,'busy','Reading…');
     const r=await fetch(location.pathname.replace(/\/$/,'')+'/photo?side='+side+'&job='+job,{method:'POST',body}),j=await r.json();
     if(!r.ok)throw Error(j.error);
     job=j.job;say(side,'done','Done. Tap to take it again');
-    if(!j.sides.includes('back'))$('back').className='next';
-  }catch(e){say(side,'bad',e.message==='Failed to fetch'?"Can't reach the PC. Same Wi-Fi?":e.message)}};
-$('new').onclick=()=>{job='';say('front','next','Fill the frame, no glare');say('back','','The 3 code lines must be sharp')};
+    if(!j.sides.includes('back'))$('back').className='next';if(j.sides.length===2)navigator.vibrate?.(60);
+  }catch(e){say(side,'bad',e.message==='Failed to fetch'?"Can't reach the PC. Is the phone on the same Wi-Fi?":e.message)}};
+$('new').onclick=()=>{job='';picture('front');picture('back');say('front','next','Fill the frame, no glare');say('back','','The 3 code lines must be sharp')};
 </script></html>

@@ -4,21 +4,23 @@ Photo of an ID card → checked customer → filled website form. Everything sta
 
 ## Install (once)
 
-1. Unzip to a normal folder, for example `C:\bitaqa-desk`.
-2. Double-click `install.bat`. It needs the internet this one time.
-3. Double-click `start.bat` and choose a password. **It cannot be recovered. Write it down.**
-4. Extension: open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**,
-   click **Load unpacked**, choose the `extension` folder.
-5. In Bitaqa Desk open **Setup**, copy the connection key, click the extension icon, paste it.
+1. Download `BitaqaDesk-Setup-….exe` from the Releases page and run it. No administrator, no Python. If Windows says "unknown publisher",
+   press **More info**, then **Run anyway**: the file is not signed.
+2. Choose a password. **It cannot be recovered. Write it down.** Moving from another PC or from the
+   source version? Press **Restore a backup** instead.
+3. Open **Setup** in Bitaqa Desk and follow the three steps for the browser extension.
 
-If Windows asks about the firewall, allow **private networks** only.
+If Windows asks about the firewall, allow **private networks** only. The app stays next to the clock:
+right-click its icon to lock or close it. Customers are in `%LOCALAPPDATA%\Bitaqa Desk`; updating or
+removing the program does not delete them.
 
 ## Every customer
 
 1. Scan the QR code with your phone (only the first time; keep the page open or bookmark it).
 2. Take the **front**, then the **back**. The exact French name is only on the back. Without it the
    app writes a guess from the Arabic name, in yellow: compare it with the card.
-3. On the PC, look at the yellow boxes, then **Save customer**.
+3. On the PC, compare each line with the strip of the photo beside it. Yellow lines need a
+   look: correct them or press Enter if they are right. Then **Save customer**.
 4. Open the website form, click the extension, **Fill this page**.
 5. Read the form, type the CAPTCHA, tick the terms and send it yourself.
 
@@ -49,10 +51,16 @@ click the field on the page. It is remembered for that page.
 - Information leaves your PC only when it is typed into a website form that you chose to fill.
   Some websites receive it while the form is being filled, before you press Send.
 
-**Backup:** Setup → Save a backup, onto a USB stick. To restore: close the app and copy the file
-over `data\customers.db`.
+**Backup:** Setup → Save a backup, onto a USB stick. To restore on a new PC: install, then press
+**Restore a backup** on the first screen.
 
 ## Developers
+
+`install.bat` then `start.bat` run it from source (customers are then in `data\`).
+`setup\build.bat` makes the installer; it needs Inno Setup 6. The `extension` folder works for both.
+
+To release: change `Version` in `setup\installer.iss`, commit, then push a tag with the same number
+(`git tag -a v1.2.0`, its text becomes the release notes). GitHub builds the installer and the extension zip.
 
 `python -m pytest tests` runs the tests. `python -m app.selftest` reads a fake card.
 Card reading is the `idocr` package from github.com/A7medAmine/bitaqa, unchanged.

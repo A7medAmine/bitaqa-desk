@@ -19,7 +19,7 @@ async function send(pid, values, mode) { // mode: auto (fill empty boxes), ask (
     const r = await fetch('http://127.0.0.1:8777/api/ext/person/' + encodeURIComponent(pid), {
       method: 'POST', headers: { 'X-Bitaqa-Key': key || '' }, body: JSON.stringify({ values, mode }) });
     const j = await r.json();
-    if (r.status === 404 && j.error === 'Not found') throw Error('Bitaqa Desk was updated but is still running the old version. Close its black window, open start.bat again, then press Save.');
+    if (r.status === 404 && j.error === 'Not found') throw Error('Bitaqa Desk was updated but is still running the old version. Close it, start it again, then press Save.');
     if (!r.ok) throw Error(j.error);
     ({ saved, ask } = j);
   } catch (e) { // closed or locked: keep it until it can be saved

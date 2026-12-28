@@ -1,15 +1,29 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Bitaqa Fill</title>
 <style>
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;padding:14px;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#16241f;background:#f1f5f2}
-button,input,select{font:inherit;color:inherit}input,select{width:100%;padding:8px;border:1px solid #b9c8c1;border-radius:7px;background:#fff}
-button{border:1px solid #d5dfda;background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer}button:hover{border-color:#14614a}
-button.main{background:#14614a;border-color:#14614a;color:#fff;font-weight:600;width:100%;padding:12px;font-size:15px}button:disabled{opacity:.5}
-:focus-visible{outline:2px solid #2f8f70;outline-offset:1px}#list{display:grid;gap:6px;margin:10px 0}.p{text-align:left;width:100%}.p small{display:block;color:#5b6d66}.p.on{border:2px solid #14614a;background:#e2efe9}
-.box{background:#fff;border:1px solid #d5dfda;border-radius:10px;padding:12px;margin-top:12px}.box p{margin:0 0 8px}.warn{background:#fff3d6;border-color:#d79a2b}ul{margin:4px 0 0;padding-left:18px}
-.copy{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center}.copy span{overflow-wrap:anywhere}.copy small{color:#5b6d66;display:block}.copy button{padding:4px 9px}summary{cursor:pointer;font-weight:600}
+@font-face{font-family:Hyper;src:url(fonts/latin.woff2) format("woff2");font-weight:200 800;unicode-range:U+0000-05FF,U+2000-206F}
+@font-face{font-family:ReadAr;src:url(fonts/arabic.woff2) format("woff2");font-weight:160 700;ascent-override:110%;descent-override:60%;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:14px;font:15px/1.45 Hyper,ReadAr,"Segoe UI",sans-serif;color:#141a26;background:#f4f5f7}
+p{margin:0 0 10px}ul{margin:4px 0 12px;padding-left:18px}
+button,input,select{font:inherit;color:inherit}
+input,select{width:100%;height:40px;padding:0 11px;border:1px solid #c5ccd7;border-radius:8px;background:#fff}input::placeholder{color:#7b8596}
+input:focus,select:focus{outline:0;border-color:#1d5be0;box-shadow:0 0 0 3px #1d5be033}
+button{border:1px solid #c5ccd7;background:#fff;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}button:hover{background:#f0f2f5}
+button.main{background:#1d5be0;border-color:#1d5be0;color:#fff;width:100%;min-height:48px;font-size:17px}button.main:hover{background:#1749b6}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid #1d5be0;outline-offset:2px}
+#list{margin:10px 0 12px;background:#fff;border:1px solid #e2e6ec;border-radius:12px;padding:5px;display:grid;gap:2px}#list>p{margin:8px}
+.p{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 11px}.p small{display:block;color:#5b6576;font-weight:400;font-size:14px}
+.p.on{background:#eaf1ff;color:#1749b6;box-shadow:inset 3px 0 0 #1d5be0}
+.box{margin-top:12px;padding:14px;background:#fff;border:1px solid #e2e6ec;border-radius:12px}
+#result>p:first-child{font-weight:650;font-size:16px;color:#0f7a55}#result.warn>p:first-child{color:inherit}
+#result.warn,#keep:has(button),#msg{background:#fff5d6;border-color:#e3a008}#keep button:first-of-type{background:#1d5be0;border-color:#1d5be0;color:#fff}
+#msg{margin:0 0 12px}
+.copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.copy span{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.copy small{color:#5b6576;display:block;font-size:13.5px}.copy button{padding:4px 10px}
+summary{cursor:pointer;color:#1d5be0;font-weight:600}
 </style>
 <div id="msg" class="box warn" role="status" hidden></div>
-<form id="connect" class="box" hidden><p><b>Connect to Bitaqa Desk</b></p><p>Copy the key from its Setup tab.</p><p><input id="key" aria-label="Connection key" autocomplete="off"></p><button class="main">Connect</button></form>
+<form id="connect" class="box" hidden><p><b>Connect to Bitaqa Desk</b></p><p id="how">Open Bitaqa Desk on this PC, then press Connect and say yes there. Only once.</p><button type="button" id="pair" class="main">Connect</button>
+ <details style="margin-top:12px"><summary>Use the connection key instead</summary><p style="margin-top:8px"><input id="key" aria-label="Connection key" autocomplete="off"></p><button>Connect with the key</button></details></form>
 <div id="ready" hidden>
  <input id="q" placeholder="Search customer" aria-label="Search customer"><div id="list"></div>
  <button id="fill" class="main" disabled>Fill this page</button>

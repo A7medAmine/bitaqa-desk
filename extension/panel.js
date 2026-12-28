@@ -12,7 +12,7 @@ function msg(text) { $('msg').textContent = text || ''; $('msg').hidden = !text;
 async function api(path) {
   let r;
   try { r = await fetch(API + path, { headers: { 'X-Bitaqa-Key': key } }); }
-  catch { throw Error('Bitaqa Desk is not running on this PC. Open start.bat.'); }
+  catch { throw Error('Bitaqa Desk is not running on this PC. Start it first.'); }
   const j = await r.json();
   if (!r.ok) throw Error(j.error === 'Locked' ? 'Bitaqa Desk is locked. Unlock it first.' : j.error);
   return j;
@@ -162,6 +162,22 @@ $('teach').onclick = async () => {
   $('msg').dataset.kind = ''; $('teach').textContent = 'Now click the field on the page';
 };
 $('forget').onclick = async () => { try { await chrome.storage.local.remove((await page()).mapKey); msg('Forgotten.'); } catch (e) { msg(e.message); } $('msg').dataset.kind = ''; };
+$('pair').onclick = async () => {
+  msg(''); $('pair').disabled = true;
+  try {
+    const nonce = crypto.randomUUID() + crypto.randomUUID();
+    for (const end = Date.now() + 110e3; ;) {
+      let r; try { r = await fetch(API + 'pair', { method: 'POST', headers: { 'X-Bitaqa-Pair': nonce } }); } catch { throw Error('Bitaqa Desk is not running on this PC. Start it first.'); }
+      const j = await r.json();
+      if (!r.ok) throw Error(j.error === 'Locked' ? 'Unlock Bitaqa Desk first, then press Connect.' : j.error === 'Wrong connection key' ? 'Close Bitaqa Desk and start it again, it is an older version.' : j.error);
+      if (j.key) { key = j.key; await chrome.storage.local.set({ key }); latest = ''; await refresh(); break; }
+      $('how').textContent = `Now look at Bitaqa Desk: if it shows ${j.code}, press Yes there.`;
+      if (Date.now() > end) throw Error('Nobody said yes in Bitaqa Desk. Press Connect to try again.');
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  } catch (e) { msg(e.message); $('msg').dataset.kind = ''; $('how').textContent = 'Open Bitaqa Desk on this PC, then press Connect and say yes there. Only once.'; }
+  $('pair').disabled = false;
+};
 $('connect').onsubmit = async e => { e.preventDefault(); key = $('key').value.trim(); await chrome.storage.local.set({ key }); msg(''); refresh(); };
 $('q').oninput = refresh;
 $('what').append(...Object.entries(LABELS).filter(([k]) => k !== 'nationality').map(([value, t]) => el('option', t, { value })), el('option', 'Leave this field alone', { value: 'skip' }));

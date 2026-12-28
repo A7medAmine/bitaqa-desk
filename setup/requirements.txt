@@ -1,0 +1,20 @@
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+numpy==2.5.5
+pydantic>=2
+pillow
+cryptography
+segno
+arabic-reshaper
+python-bidi
+pystray==0.19.5
+pyinstaller==6.22.3
+# needed by rapidocr, which is installed separately so it does not bring a second OpenCV
+pyclipper
+omegaconf
+shapely
+colorlog
+requests
+six
+tqdm
+pyyaml

@@ -1,12 +1,19 @@
 """Photo -> customer fields, plus a list of what a person should double-check."""
 
+import gc
+import os
 import threading
 
 import cv2
 import numpy as np
+import onnxruntime
+from rapidocr.ch_ppocr_rec import TextRecInput
+from rapidocr.inference_engine.onnxruntime.main import OrtInferSession
+from rapidocr.utils.process_img import get_rotate_crop_image, resize_image_within_bounds
 
-from idocr import extract_card, load_template
-from idocr.align import find_card_corners, match_to_reference
+from idocr import load_template, pipeline
+from idocr.align import align_card, find_card_corners, match_to_reference
+from idocr.parse import parse_field
 from idocr.places import communes, wilayas
 
 from . import mrz
@@ -14,6 +21,25 @@ from . import mrz
 OCR_LOCK = threading.Lock()  # one card at a time: the OCR engine is not thread-safe
 LOW_CONFIDENCE = 0.85
 PRINT_SCALE = 2
+FULL, QUICK = 2000, 1280  # longest side of the back when reading it, and when only looking for where the text is
+
+try:
+    onnxruntime.disable_telemetry_events()
+except Exception:
+    pass
+_session_options = OrtInferSession._init_sess_opts
+
+
+def _light_options(cfg):
+    """More than 4 threads read no faster, and by default waiting threads keep the processor busy doing nothing."""
+    options = _session_options(cfg)
+    if (os.cpu_count() or 1) > 8:
+        options.intra_op_num_threads = 4
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return options
+
+
+OrtInferSession._init_sess_opts = staticmethod(_light_options)
 
 
 def decode(data: bytes) -> np.ndarray:
@@ -35,10 +61,9 @@ def commune_id(place) -> int | None:
                  and c["post_code"] == place.post_code), None)
 
 
-def printable(img: np.ndarray, template=None) -> bytes:
-    """Flat, straight card for the printed copy."""
+def printable(img: np.ndarray, H: np.ndarray | None = None) -> bytes:
+    """Flat, straight card for the printed copy. H: where the card is on the photo, when already known."""
     w, h = 856 * PRINT_SCALE, 540 * PRINT_SCALE
-    H = match_to_reference(img, template.reference) if template else None
     if H is not None:
         out = cv2.warpPerspective(img, np.diag([PRINT_SCALE, PRINT_SCALE, 1.0]) @ H, (w, h))
     elif (corners := find_card_corners(img)) is not None:
@@ -49,17 +74,58 @@ def printable(img: np.ndarray, template=None) -> bytes:
     return cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
 
 
+def strip(img: np.ndarray, points: np.ndarray, part: float) -> bytes:
+    """The printed name line, straightened, to show beside what was read. part: how much of it is letters."""
+    (x0, y0), (x1, y1) = points.min(axis=0), points.max(axis=0)
+    left, right = points[points[:, 0] < x0 + (x1 - x0) * .1], points[points[:, 0] > x1 - (x1 - x0) * .1]
+    slope = (right[:, 1].mean() - left[:, 1].mean()) / max(x1 - x0, 1)
+    tall = max(np.ptp(left[:, 1]), 8)
+    w, h = (x1 - x0) * part, tall * 1.5
+    top = left[:, 1].mean() - h / 2
+    src = np.float32([[x0 - tall * .3, top], [x0 + w, top + slope * w], [x0 - tall * .3, top + h]])
+    out_h, out_w = 96, int(np.clip(96 * (w + tall * .3) / h, 96, 3000))
+    out = cv2.warpAffine(img, cv2.getAffineTransform(src, np.float32([[0, 0], [out_w, 0], [0, out_h]])),
+                         (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+
+
 class Reader:
     def __init__(self, template_path) -> None:
         self.template = load_template(template_path)
 
+    def warm(self) -> None:
+        """Load the reading models now, so the first card of the day isn't the slow one."""
+        blank = np.full((60, 300, 3), 255, np.uint8)
+        cv2.putText(blank, "123456", (20, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 2)
+        with OCR_LOCK:
+            engine = pipeline.get_engine()
+            for lang in ("latin", "arabic"):
+                engine.read_line(blank, lang)
+            engine._engine("latin")._load_det_model()
+
+    def rest(self) -> None:
+        """Give the memory of the models back. They load again with warm(), or by themselves when needed."""
+        pipeline._engine = None
+        gc.collect()
+
     def front(self, img: np.ndarray) -> tuple[dict, dict]:
         """Returns (fields, checks). checks = {field: reason to look at it}."""
+        # The steps of idocr.extract_card, keeping H: finding the card again for the printed copy is slow.
+        t, pad, f = self.template, pipeline.PAD, {}
         with OCR_LOCK:
-            card = extract_card(img, self.template)
-        if card.align_method == "none":
-            raise ValueError("Can't find the card. Fill the frame, avoid glare, try again.")
-        f, out, check = card.fields, {}, {}
+            H = match_to_reference(img, t.reference)
+            if H is not None:
+                card = cv2.warpPerspective(img, H, t.card_size)
+            else:
+                card, method = align_card(img, t.card_size)
+                if method == "none":
+                    raise ValueError("Can't find the card. Fill the frame, avoid glare, try again.")
+            engine = pipeline.get_engine()
+            for name, spec in t.fields.items():
+                x, y, w, h = t.pixel_box(name)
+                crop = card[max(y - pad, 0):y + h + pad, max(x - pad, 0):x + w + pad]
+                f[name] = parse_field(*engine.read_line(crop, spec.lang), spec.type, spec.pattern)
+        out, check = {"flat": printable(img, H)}, {}
         for name in ("card_number", "nin", "last_name_ar", "first_name_ar", "birth_date",
                      "sex", "issue_date", "expiry_date", "blood_type"):
             r = f[name]
@@ -91,14 +157,18 @@ class Reader:
         return out, check
 
     def back(self, img: np.ndarray) -> tuple[dict, dict]:
-        for turn in (None, cv2.ROTATE_180, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
-            view = img if turn is None else cv2.rotate(img, turn)
-            found = mrz.parse(self._lines(view))
-            if found and found.get("last_name_fr"):
+        img = resize_image_within_bounds(img, 30, FULL)[0]
+        for view, boxes, quick in self._views(img):
+            rows = self._read(view, boxes)
+            found = mrz.parse([text for text, _ in rows])
+            # A quick look counts only when every check digit is right.
+            if found and found.get("last_name_fr") and (not quick or len(found["verified"]) == 3):
                 break
         else:
             raise ValueError("Can't read the 3 code lines at the bottom of the back. Try again closer.")
         cut = found.pop("name_cut", False)
+        if line := found.pop("name_line", None):
+            found["name_strip"] = strip(view, rows[line[0]][1], line[1])
         check = {}
         for name in ("last_name_fr", "first_name_fr"):
             if not found[name]:
@@ -107,22 +177,66 @@ class Reader:
                 check[name] = "Long name, may be cut short on the card"
         return found, check
 
-    def _lines(self, img: np.ndarray) -> list[str]:
-        """All text lines on the photo, top to bottom; pieces on one row are joined."""
-        from idocr.pipeline import get_engine
+    def _views(self, img: np.ndarray):
+        """The photo turned each way it may have been taken, likely ones first: (photo, text boxes, quick look?)."""
+        upright, sideways = (None, cv2.ROTATE_180), (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        turns, boxes = upright + sideways, self._find(img, QUICK)
+        if len(boxes):
+            wide, tall = (np.linalg.norm(boxes[:, 0] - boxes[:, i], axis=1).sum() for i in (1, 3))
+            if tall > wide:
+                turns = sideways + upright
+            for turn in turns[:2]:
+                view, there = turned(img, boxes, turn)
+                yield view, code_lines(there), True
+        for turn in turns:
+            view = img if turn is None else cv2.rotate(img, turn)
+            yield view, self._find(view, FULL), False
+
+    def _find(self, img: np.ndarray, size: int) -> np.ndarray:
+        """Where the text is: one box of 4 corners per piece, looked for on a copy of this size."""
+        k = min(1.0, size / max(img.shape[:2]))
+        small = cv2.resize(img, None, fx=k, fy=k) if k < 1 else img
         with OCR_LOCK:
-            out = get_engine()._engine("latin")(img, use_det=True, use_cls=False, use_rec=True)
-        if out.txts is None or out.boxes is None:
+            out = pipeline.get_engine()._engine("latin")(small, use_det=True, use_cls=False, use_rec=False)
+        return np.empty((0, 4, 2), np.float32) if out.boxes is None else np.float32(out.boxes) / k
+
+    def _read(self, img: np.ndarray, boxes: np.ndarray) -> list[tuple[str, np.ndarray]]:
+        """All text lines on the photo with their place, top to bottom; pieces on one row are joined."""
+        if not len(boxes):
             return []
-        items = sorted(((b[:, 1].mean(), b[:, 0].min(), np.ptp(b[:, 1]), t)
-                        for b, t in zip(out.boxes, out.txts)), key=lambda x: x[0])
+        with OCR_LOCK:
+            engine = pipeline.get_engine()._engine("latin")
+            out = engine._load_rec_model()(TextRecInput(img=[get_rotate_crop_image(img, b) for b in boxes]))
+        items = sorted(((b[:, 1].mean(), b[:, 0].min(), np.ptp(b[:, 1]), b, t)
+                        for b, t, score in zip(boxes, out.txts, out.scores)
+                        if t.strip() and score >= engine.text_score), key=lambda x: x[0])
         rows: list[list] = []
         for it in items:
             if rows and abs(rows[-1][-1][0] - it[0]) < it[2] * 0.4:
                 rows[-1].append(it)
             else:
                 rows.append([it])
-        return ["".join(t for *_, t in sorted(r, key=lambda x: x[1])) for r in rows]
+        return [("".join(t for *_, t in sorted(r, key=lambda x: x[1])),
+                 np.concatenate([b for *_, b, _ in r])) for r in rows]
+
+
+def turned(img: np.ndarray, boxes: np.ndarray, turn: int | None) -> tuple[np.ndarray, np.ndarray]:
+    """The photo and the boxes on it, turned. Corners stay in the order top left, top right, bottom right, bottom left."""
+    if turn is None:
+        return img, boxes
+    (h, w), (x, y) = img.shape[:2], (boxes[..., 0], boxes[..., 1])
+    x, y, first = {cv2.ROTATE_180: (w - x, h - y, 2), cv2.ROTATE_90_CLOCKWISE: (h - y, x, 3),
+                   cv2.ROTATE_90_COUNTERCLOCKWISE: (y, w - x, 1)}[turn]
+    return cv2.rotate(img, turn), np.roll(np.stack([x, y], axis=-1), -first, axis=1)
+
+
+def code_lines(boxes: np.ndarray) -> np.ndarray:
+    """Only the boxes from the third-last long line down: on an upright card those are the 3 code lines."""
+    width = np.linalg.norm(boxes[:, 0] - boxes[:, 1], axis=1)
+    middle, tall = boxes[..., 1].mean(axis=1), np.ptp(boxes[..., 1], axis=1)
+    long = np.flatnonzero(width >= width.max() * .6)
+    first = long[np.argsort(middle[long])][-3:][0]
+    return boxes[middle >= middle[first] - tall[first]]
 
 
 def nin_hints(f: dict, check: dict) -> dict:

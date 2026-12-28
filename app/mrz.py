@@ -76,11 +76,12 @@ def parse(lines: list[str]) -> dict | None:
                     break
             break
 
-    for line in lines[second + 1:]:
+    for i, line in enumerate(lines[second + 1:], second + 1):
         if "<" not in line or len(re.sub("[^A-Z]", "", line.translate(TO_ALPHA))) < 4:
             continue
         line = line.translate(TO_ALPHA)
         surname, _, given = line.partition("<<")
+        out["name_line"] = i, min(1.0, (len(line.rstrip("<KLC")) + 1) / len(line))
         # OCR often reads the filler "<<<<" as K, L or C at the very end.
         given = re.sub(r"<{2,}.*$", "", given)
         out["last_name_fr"] = surname.replace("<", " ").strip()
