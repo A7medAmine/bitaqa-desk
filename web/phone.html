@@ -7,6 +7,7 @@ body{margin:0;min-height:100dvh;display:flex;flex-direction:column;gap:14px;padd
 h1{font-size:26px;line-height:1.2;margin:0;font-weight:700}
 label{position:relative;display:block;aspect-ratio:856/540;border-radius:3.7%/5.9%;overflow:hidden;background:#fff;border:2px dashed #c5ccd7}
 label>div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:4px;padding:18px}
+label.low{aspect-ratio:auto;height:104px;border-radius:14px}label.low b{font-size:21px}label.low.shot{height:auto;aspect-ratio:4/3}
 label b{font-size:30px;line-height:1.15}label small{font-size:17px;color:#5b6576}
 label img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 label.next{background:#1d5be0;border-color:#1d5be0;color:#fff}label.next small{color:#dbe6ff}
@@ -21,25 +22,29 @@ button{font:inherit;font-weight:600;padding:16px;border-radius:8px;border:1px so
 button.main{background:#1d5be0;border-color:#1d5be0;color:#fff}
 </style>
 <h1 id="title">Take the front of the card</h1>
-<label id="front" class="next"><div><span><b>Front</b><br><small>Fill the frame, no glare</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the front"></label>
+<label id="front" class="next"><div><span><b>Front</b><br><small>ID card or driving licence, no glare</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the front"></label>
 <label id="back"><div><span><b>Back</b><br><small>The 3 code lines must be sharp</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the back"></label>
+<label id="receipt" class="low"><div><span><b>Deposit receipt</b><br><small>No card yet? وصل إيداع, the whole sheet</small></span></div><input type="file" accept="image/*" capture="environment" aria-label="Photo of the deposit receipt"></label>
 <button id="new">Next customer</button>
 <script>
-let job='';const $=i=>document.getElementById(i);
-const title=()=>{const f=$('front').classList.contains('done'),b=$('back').classList.contains('done');$('title').textContent=f&&b?'Done. Look at the PC.':f?'Now take the back':'Take the front of the card';$('new').className=f&&b?'main':''};
-function say(side,cls,text){const e=$(side);e.className=cls+(e.querySelector('img')?' shot':'');e.querySelector('small').textContent=text;title()}
+let job='',licence=false;const $=i=>document.getElementById(i);
+const title=()=>{const p=$('receipt').classList.contains('done'),f=$('front').classList.contains('done')||p,b=$('back').classList.contains('done')||p||licence;$('title').textContent=f&&b?'Done. Look at the PC.':f?'Now take the back':'Take the front of the card';$('new').className=f&&b?'main':''};
+function say(side,cls,text){const e=$(side);e.className=cls+(side==='receipt'?' low':'')+(e.querySelector('img')?' shot':'');e.querySelector('small').textContent=text;title()}
 function picture(side,blob){const e=$(side);e.querySelector('img')?.remove();if(blob){const i=new Image();i.alt='';i.src=URL.createObjectURL(blob);e.prepend(i)}}
 async function shrink(file){ // also turns the photo upright and converts iPhone HEIC to JPEG
   const b=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,2600/Math.max(b.width,b.height)),c=document.createElement('canvas');
   c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);
   return new Promise(r=>c.toBlob(r,'image/jpeg',.92))}
-for(const side of ['front','back'])$(side).querySelector('input').onchange=async ev=>{
+for(const side of ['front','back','receipt'])$(side).querySelector('input').onchange=async ev=>{
   const f=ev.target.files[0];ev.target.value='';if(!f)return;say(side,'busy','Reading…');
   try{let body=f;try{body=await shrink(f)}catch{}picture(side,body);say(side,'busy','Reading…');
-    const r=await fetch(location.pathname.replace(/\/$/,'')+'/photo?side='+side+'&job='+job,{method:'POST',body}),j=await r.json();
+    const r=await fetch(location.pathname.replace(/\/$/,'')+'/photo?side='+side+'&job='+(side==='receipt'?'':job),{method:'POST',body}),j=await r.json();
     if(!r.ok)throw Error(j.error);
-    job=j.job;say(side,'done','Done. Tap to take it again');
-    if(!j.sides.includes('back'))$('back').className='next';if(j.sides.length===2)navigator.vibrate?.(60);
+    const paper=j.sides[0]==='receipt';if(!paper)job=j.job;say(side,'done','Done. Tap to take it again');
+    if(paper){if(side!=='receipt'){picture(side);say(side,'','ID card or driving licence, no glare');picture('receipt',body);say('receipt','done','Done. This was a deposit receipt')}navigator.vibrate?.(60)}
+    else{const id=j.sides.includes('front')||j.sides.includes('back');licence=!id&&j.sides.includes('licence'); // a licence has the French names on its front
+      if(licence){if(!$('back').classList.contains('done'))say('back','','Not needed. It only confirms the number and dates');navigator.vibrate?.(60);title()}
+      else if(!$('back').classList.contains('done'))$('back').className='next';else if(j.sides.includes('front')&&j.sides.includes('back'))navigator.vibrate?.(60)}
   }catch(e){say(side,'bad',e.message==='Failed to fetch'?"Can't reach the PC. Is the phone on the same Wi-Fi?":e.message)}};
-$('new').onclick=()=>{job='';picture('front');picture('back');say('front','next','Fill the frame, no glare');say('back','','The 3 code lines must be sharp')};
+$('new').onclick=()=>{job='';licence=false;picture('front');picture('back');picture('receipt');say('receipt','low','No card yet? وصل إيداع, the whole sheet');say('front','next','ID card or driving licence, no glare');say('back','','The 3 code lines must be sharp')};
 </script></html>

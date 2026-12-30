@@ -28,6 +28,34 @@ def test_mrz_wrong_digit_is_not_trusted():
     assert "birth_date" not in m
 
 
+@pytest.mark.parametrize("code, read, want", [("71<<<<", "71<<<<", "1971"), ("71<<<<", "71<KLC", "1971"), ("7105<<", "7105<<", "1971-05"),
+                                              ("710000", "710000", "1971"), ("710101", "710101", "1971-01-01")])
+def test_presumed_birth_date_in_the_code_lines(code, read, want):
+    one, two, three = fake_mrz()
+    m = mrz.parse([one, read + str(mrz.check_digit(code)) + two[7:], three])
+    assert m["birth_date"] == want and "birth_date" in m["verified"] and m.get("birth_presumed", False) is (len(want) < 10)
+    assert m["last_name_fr"] == "BENALI"
+
+
+def test_presumed_date_is_kept_whichever_side_comes_first():
+    front, back = {"birth_date": "1971", "birth_presumed": True}, {"birth_date": "1971-01-01", "verified": ["birth_date"]}
+    note = {"birth_date": reader.PRESUMED}
+    for order in ("front", "back"), ("back", "front"):
+        d, c = {}, {}
+        for side in order:
+            reader.merge(d, c, side, dict(front if side == "front" else back), dict(note) if side == "front" else {})
+        assert (d["birth_date"], d["birth_presumed"], c["birth_date"]) == ("1971", True, reader.PRESUMED)
+    d, c = {}, {}
+    reader.merge(d, c, "front", dict(front), dict(note))
+    reader.merge(d, c, "back", {"birth_date": "1984-05-06", "verified": ["birth_date"]}, {})
+    assert "back says 1984-05-06" in c["birth_date"]
+
+
+def test_a_year_alone_is_saved_as_presumed():
+    assert only_fields({"birth_date": "1971"}) == {"birth_date": "1971", "birth_presumed": True}
+    assert only_fields({"birth_date": "1971-01-01", "birth_presumed": False})["birth_presumed"] is False
+
+
 def test_no_mrz():
     assert mrz.parse(["BENALI", "1998"]) is None
 

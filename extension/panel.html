@@ -18,13 +18,20 @@ button.main{background:#1d5be0;border-color:#1d5be0;color:#fff;width:100%;min-he
 #result>p:first-child{font-weight:650;font-size:16px;color:#0f7a55}#result.warn>p:first-child{color:inherit}
 #result.warn,#keep:has(button),#msg{background:#fff5d6;border-color:#e3a008}#keep button:first-of-type{background:#1d5be0;border-color:#1d5be0;color:#fff}
 #msg{margin:0 0 12px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;font-weight:650}header button{padding:6px 12px}
+#locked{margin:0}#locked button+button{width:100%;margin-top:8px}
+#inbox{margin:0 0 12px;padding:10px 10px 10px 14px;display:flex;align-items:center;gap:10px;justify-content:space-between;font-weight:600}#inbox button{flex:none;padding:6px 11px}
 .copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.copy span{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.copy small{color:#5b6576;display:block;font-size:13.5px}.copy button{padding:4px 10px}
 summary{cursor:pointer;color:#1d5be0;font-weight:600}
 </style>
+<header><span>Bitaqa Desk</span><button type="button" id="open">Open the app</button></header>
 <div id="msg" class="box warn" role="status" hidden></div>
+<form id="locked" class="box" hidden><p><b>Bitaqa Desk is locked</b></p><p><input id="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="off" required></p>
+ <button class="main">Unlock</button><button value="open">Unlock and open the app</button></form>
 <form id="connect" class="box" hidden><p><b>Connect to Bitaqa Desk</b></p><p id="how">Open Bitaqa Desk on this PC, then press Connect and say yes there. Only once.</p><button type="button" id="pair" class="main">Connect</button>
  <details style="margin-top:12px"><summary>Use the connection key instead</summary><p style="margin-top:8px"><input id="key" aria-label="Connection key" autocomplete="off"></p><button>Connect with the key</button></details></form>
 <div id="ready" hidden>
+ <div id="inbox" class="box" role="status" hidden><span></span><button type="button" id="desk">Check in Bitaqa Desk</button></div>
  <input id="q" placeholder="Search customer" aria-label="Search customer"><div id="list"></div>
  <button id="fill" class="main" disabled>Fill this page</button>
  <div id="result" class="box" hidden></div>

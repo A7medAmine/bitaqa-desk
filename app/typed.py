@@ -13,7 +13,7 @@ from .reader import communes, wilayas
 
 PARENTS = ("father_first", "mother_last", "mother_first")
 KEEP = {f"{p}_{lang}" for p in PARENTS for lang in ("fr", "ar")} | {
-    "phone", "email", "address", "birth_act", "res_wilaya", "res_commune", "family_status", "profession"}
+    "phone", "email", "address", "address_fr", "birth_act", "res_wilaya", "res_commune", "family_status", "profession"}
 FAMILY = {"C": r"عزب|عزباء|عازب|celib|single", "M": r"متزوج|marie|married", "D": r"مطلق|divorc", "V": r"ارمل|veu[fv]|widow"}
 
 
@@ -62,8 +62,8 @@ def clean(key: str, raw: str) -> tuple[str, str] | None:
         return (key, found[0]) if len(found) == 1 else None
     if key == "profession":
         return (key, text) if len(_fold(text)) >= 3 and not re.search("اختر|اختيار|choisi", _fold(text)) else None
-    if key == "address":
-        return (key, text) if len(text) >= 3 else None
+    if key in ("address", "address_fr"):  # filed by the letters really used
+        return ("address" if re.search("[\u0621-\u064a]", text) else "address_fr", text) if len(text) >= 3 else None
     if key[:-3] in PARENTS:
         name = re.sub(r"[^\w\s'-]|\d|_", "", text).strip().upper()
         if len(name) < 2:
@@ -79,9 +79,9 @@ def shown(person: dict, key: str) -> str:
         return ""
     if key == "family_status":
         return {"C": "Célibataire", "M": "Marié(e)", "D": "Divorcé(e)", "V": "Veuf(ve)"}.get(v, "")
-    if key == "res_wilaya":
+    if key in ("res_wilaya", "birth_wilaya"):
         return wilayas()[v]["fr"] if v in wilayas() else ""
-    if key == "res_commune":
+    if key in ("res_commune", "birth_commune"):
         return communes()[v]["fr"] if isinstance(v, int) and 0 <= v < len(communes()) else ""
     return str(v)
 

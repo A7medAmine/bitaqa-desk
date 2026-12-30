@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from app import reader, typed
@@ -57,6 +60,17 @@ def test_mothers_full_name_is_split_and_asked_when_unclear():
     assert typed.apply({}, {"mother_full_ar": "سعيدي فاطمة"})[0] == {"mother_last_ar": "سعيدي", "mother_first_ar": "فاطمة"}
     save, ask = typed.apply({}, {"mother_full_ar": "بن علي فاطمة"})
     assert not save and ask["mother_last_ar"]["new"] == "بن علي" and ask["mother_first_ar"]["new"] == "فاطمة"
+
+
+def test_the_page_script_has_the_version_of_the_extension():
+    folder = Path(__file__).parent.parent / "extension"  # an open tab compares it to know that it runs an older copy
+    version = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))["version"]
+    assert f"VERSION = '{version}'" in (folder / "fill.js").read_text(encoding="utf-8")
+
+
+def test_presumed_birth_date_reaches_the_extension():
+    assert reader.fill_profile({"birth_date": "1950-01-01", "birth_presumed": True})["birth_presumed"] is True
+    assert "birth_presumed" not in reader.fill_profile({"birth_date": "1990-03-04", "birth_presumed": False})
 
 
 def test_newest_wilayas_carry_the_old_one_for_older_sites():

@@ -1,7 +1,12 @@
+import json
 import logging
+import threading
+import urllib.error
+import urllib.request
 
 import pytest
 
+from app import server
 from app.desktop import NoDetails
 from app.server import App
 
@@ -32,6 +37,72 @@ def test_a_no_is_final(app):
     app.pairing["answer"] = False
     with pytest.raises(ValueError):
         app.pair(NONCE)
+
+
+@pytest.fixture
+def desk(app, monkeypatch):
+    """The desk door alone, on any free port. Asks it and gives back (status, answer, session cookie)."""
+    door = server.Server(("127.0.0.1", 0), type("Desk", (server.Desk,), {"app": app}))
+    monkeypatch.setattr(server, "DESK", door.server_port)
+    threading.Thread(target=door.serve_forever, args=(.05,), daemon=True).start()
+
+    def ask(path, data=None, **headers):
+        r = urllib.request.Request(f"http://127.0.0.1:{door.server_port}/api/{path}", data and json.dumps(data).encode(),
+                                   {k.replace("_", "-"): v for k, v in headers.items()})
+        try:
+            with urllib.request.urlopen(r, timeout=20) as got:
+                return got.status, json.loads(got.read()), (got.headers["Set-Cookie"] or "").split(";")[0]
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()), e.headers["Set-Cookie"] or ""
+    yield ask
+    door.shutdown()
+    door.server_close()
+
+
+def test_the_password_in_the_extension_opens_the_customers_and_the_page(app, desk):
+    app.vault.setup("long-password")
+    app.vault.save({"last_name_fr": "BENALI"})
+    app.lock()
+    key = app.config["ext_key"]
+    assert desk("ext/people", X_Bitaqa_Key=key)[:2] == (403, {"error": "Locked"})
+    status, answer, cookie = desk("ext/unlock", {"password": "long-password"}, X_Bitaqa_Key=key)
+    assert (status, answer) == (200, {"ok": True}) and cookie.startswith("desk=")
+    assert desk("ext/people", X_Bitaqa_Key=key)[1][0]["name"].startswith("BENALI")
+    assert desk("people", Cookie=cookie)[1]["count"] == 1  # the page of the same browser needs no password
+    assert desk("people")[0] == 403                        # another browser still does
+    app.lock()
+    assert desk("people", Cookie=cookie)[0] == 403
+
+
+def test_unlocking_needs_both_the_connection_key_and_the_password(app, desk):
+    key = app.config["ext_key"]
+    assert desk("ext/unlock", {"password": "long-password"}, X_Bitaqa_Key=key)[0] == 422  # no password was chosen yet
+    app.vault.setup("long-password")
+    app.lock()
+    for headers in ({}, {"X_Bitaqa_Key": "wrong"}, {"X_Bitaqa_Pair": NONCE}):
+        status, _, cookie = desk("ext/unlock", {"password": "long-password"}, **headers)
+        assert status == 403 and not cookie and not app.vault.unlocked
+    status, answer, cookie = desk("ext/unlock", {"password": "wrong-password"}, X_Bitaqa_Key=key)
+    assert (status, answer, cookie) == (422, {"error": "Wrong password"}, "") and not app.vault.unlocked
+
+
+def test_an_app_left_alone_for_hours_stays_open_after_unlocking(app, desk):
+    app.vault.setup("long-password")
+    app.lock()
+    app.last_use = 0
+    desk("ext/unlock", {"password": "long-password"}, X_Bitaqa_Key=app.config["ext_key"])
+    app.tidy()
+    assert app.vault.unlocked
+
+
+def test_the_lock_screen_can_look_without_loading_card_reading(app, desk, monkeypatch):
+    woken = []
+    monkeypatch.setattr(app, "wake", lambda: woken.append(1))
+    app.vault.setup("long-password")
+    app.last_use = before = 5e9
+    assert desk("state?peek=1")[1] == {"setup": True, "open": False} and not woken and app.last_use == before
+    desk("state")
+    assert woken
 
 
 def test_backup_moves_to_a_new_pc(app, tmp_path):

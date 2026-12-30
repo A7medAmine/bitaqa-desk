@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bitaqa Fill",
-  "version": "1.8",
+  "version": "1.15",
   "description": "Fills website forms from your local Bitaqa Desk. Talks only to this PC.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "scripting", "storage", "tabs"],

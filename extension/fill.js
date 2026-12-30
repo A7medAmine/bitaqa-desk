@@ -1,10 +1,15 @@
 // Runs inside the website's page. Finds fields, fills them, then reads each one back.
 // It never presses Send, ticks a box or touches a CAPTCHA or password.
 (() => {
-  if (window.__bitaqa) return;
+  // A tab opened before an update still runs the older copy of this file: take over from it. Same number as in manifest.json.
+  const VERSION = '1.15', old = window.__bitaqa;
+  if (old && old.version === VERSION && old.alive()) return;
+  if (old && old.stop) old.stop();
+  const life = new AbortController(), capture = { capture: true, signal: life.signal };
+  const alive = () => { try { return !!chrome.runtime.id; } catch { return false; } }; // false once the extension was reloaded
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const norm = s => (s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u064b-\u0655\u0640]/g, '')
-    .replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').replace(/(^| )ال(?=[\u0600-\u06ff]{2})/g, '$1').trim();
+  const norm = s => (s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u0655\u0640]/g, '')
+    .replace(/ى/g, 'ي').replace(/ھ/g, 'ه').replace(/ة/g, 'ه').replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').replace(/(^| )ال(?=[\u0600-\u06ff]{2})/g, '$1').trim();
 
   // ---- which piece of information does this field want? ----
   const NEVER = /captcha|cpatcha|password|passe|\botp\b|\bpin\b|recherch|search|filter|filtre|utilisateur|username|\blogin\b|conjoint|epou|employeur|entreprise|societe|enfant|garant|jeune fille|marital|حساب|مرور|رمز|زوج|بحث|مستخدم|شركه|طفل/;
@@ -13,6 +18,15 @@
     const has = r => r.test(t);
     if (!t || has(NEVER)) return null;
     if (has(/مفترض|presume/)) return null; // "is your birth date presumed?" is a yes/no question
+    // The driving licence has its own number and dates. "Nom (comme sur le permis)" is still a name; "avez-vous un permis ?" is nothing.
+    if (has(/\bpermis\b|driv\w+ (s )?licen[cs]e|(^| )رخصه (سياقه|قياده)/) && !has(/naiss|birth|ميلاد|ازدياد|\bnom\b|prenom|name|(^| )(اسم|لقب)( |$)/)) {
+      if (has(/construi|demoli|loti|travail|sejour|habiter|exploit|chasse|\barme|bateau|international|obtention|photo|copie|scan|نسخه|صوره|حصول|دوليه/)) return null;
+      if (has(/categorie|category|(^| )(صنف|اصناف|فيه)( |$)/)) return 'licence_categories';
+      if (has(/expir|validite|valid|انتهاء|صلاحيه/)) return 'licence_expiry_date';
+      if (has(/autorite|authority|issued by|delivre par|(^| )(سلطه|جهه)( |$)/)) return 'licence_authority';
+      if (has(/date|تاريخ/)) return has(/deliv|emission|issue|اصدار|تسليم/) ? 'licence_issue_date' : null;
+      return has(/\b(num|numero|number|no|n)\b|(^| )رقم( |$)/) && !has(/wilaya|commune|lieu|ولايه|بلديه|مكان/) ? 'licence_number' : null;
+    }
     // "رقم بطاقة التعريف الوطنية" is the card's number and may stand beside the NIN, "رقم التعريف الوطني".
     if (has(/\bnin\b|identification national|identifiant national|national id|تعريفي? وطني/) && !has(/بطاقه|\bcarte\b|\bcard\b|date|تاريخ/)) return 'nin';
     const father = has(/\bpere\b|father|(^| )(اب|والد)( |$)/), mother = has(/\bmere\b|mother|(^| )(ام|والده)( |$)/);
@@ -69,11 +83,15 @@
     return out;
   }
   const names = e => [e.getAttribute('formcontrolname'), e.name, e.id].filter(Boolean);
-  const visible = e => { const b = e.closest('.ui-selectonemenu,mat-radio-button,.ui-radiobutton') || e, r = b.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(b).visibility !== 'hidden'; };
+  const visible = e => { const b = drawn(e) || e.closest('.ui-selectonemenu,mat-radio-button,.ui-radiobutton') || e, r = b.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(b).visibility !== 'hidden'; };
   const SKIP = 'input[type=hidden],input[type=password],input[type=checkbox],input[type=submit],input[type=button],input[type=image],input[type=file],input[type=reset],input[type=search],[id$=_focus],[id$=_filter]';
   const fields = () => all('input,select,textarea,mat-select,ng-select,[role=combobox]').filter(e =>
-    !e.matches(SKIP) && (!e.disabled || calendarButton(e)) && visible(e) && !(e.matches('input') && e.closest('ng-select,mat-select')) && !(e.matches('[role=combobox]') && e.closest('.ui-selectonemenu')));
+    !e.matches(SKIP) && (!e.disabled || calendarButton(e)) && visible(e) && !(e.matches('input') && e.closest('ng-select,mat-select')) && !(e.matches('[role=combobox]') && e.closest('.ui-selectonemenu')) && !(eccp() && e.closest('.select2-container')));
+  // The same name can be used in several steps of one page, and only the step on screen counts.
+  const at = sel => { const m = all(sel); return m.find(visible) || m[0] || null; };
   function want(e) {
+    const rule = dgsn() ? dgsnKey(e) : tabioucom() ? tabioucomKey(e) : eccp() ? eccpKey(e) : undefined;
+    if (rule !== undefined) return rule;
     const ls = labels(e);
     if (ls.some(l => NEVER.test(norm(l))) || names(e).some(n => NEVER.test(norm(n)))) return null;
     // One label can stand for two lists, "birth commune: [choose the wilaya] [choose the commune]": the list's own first line knows.
@@ -93,6 +111,76 @@
     const parts = [];
     for (let n = e; n && n !== document.body; n = n.parentElement) parts.unshift(n.tagName.toLowerCase() + ':nth-child(' + ([...n.parentElement.children].indexOf(n) + 1) + ')');
     return 'body>' + parts.join('>');
+  }
+
+  // ---- DGSN lost documents (dgsn.dz/e-declaration): several people and places on one page ----
+  // Step 1 is the declarer. When declaring for someone else, step 2 is the owner of the documents (minor, deceased,
+  // company...). Then come the documents, then where it happened. By their labels alone the home address would become
+  // the company's or the place of loss, so only the boxes about a person are filled, whatever the language.
+  const dgsn = () => /(^|\.)dgsn\.dz$/.test(location.hostname) && /^\/e-declaration(\/|$)/.test(location.pathname);
+  const PERSON = /^(nin|lastName|firstName|birthDate|lieuNais|stateRes|municipalityRes|placeRes|phone|confirmPhone|mail|confirmMail)$/;
+  const CARD = { docNumber: 'card_number', authority: 'issuing_authority', deliveryDate: 'issue_date' };
+  const PERMIT = { docNumber: 'licence_number', authority: 'licence_authority', deliveryDate: 'licence_issue_date' };
+  const control = e => e.getAttribute('formcontrolname') || '', step = e => e.closest('[role=tabpanel]') || document;
+  // "Presumed" swaps the birth date for a box without a name that takes only a year.
+  const yearOnly = e => dgsn() && !control(e) && e.matches('.mat-datepicker-input') && !!step(e).querySelector('[formcontrolname=lastName]');
+  function dgsnKey(e) { // undefined: its label is right
+    if (PERSON.test(control(e))) return undefined;
+    if (yearOnly(e)) return 'birth_date';
+    const type = CARD[control(e)] && step(e).querySelector('[formcontrolname=type]'), lost = type ? norm(chosen(type)) : ''; // the lost document itself
+    return /^(بطاقه تعريف وطنيه|carte d identite nationale)$/.test(lost) ? CARD[control(e)] : /^(رخصه سياقه|permis de conduire)$/.test(lost) ? PERMIT[control(e)] : null;
+  }
+  function wrongPerson(p) { // the chosen customer is not the one this step is about
+    const is = box => { const nin = step(box).querySelector('[formcontrolname=nin]')?.value, first = step(box).querySelector('[formcontrolname=firstName]')?.value;
+      return nin && p.nin ? nin === p.nin : ['ar', 'fr'].some(l => p['last_name_' + l] && norm(p['last_name_' + l] + ' ' + p['first_name_' + l]) === norm(box.value + ' ' + first)); };
+    const boxes = all('[formcontrolname=lastName]'), here = boxes.findIndex(visible), owner = boxes[boxes.length - 1];
+    if (here > 0 && boxes.slice(0, here).some(is)) return { key: 'nin', why: 'this customer is already the declarer. Choose the owner of the documents, then press Fill' };
+    if (here < 0 && owner?.value && !is(owner) && fields().some(e => CARD[control(e)] && want(e))) return { key: 'card_number', why: 'the documents belong to someone else. Choose that customer, then press Fill' };
+    return null;
+  }
+
+  // ---- Tabioucom tax stamps (tabioucom.mf.gov.dz) ----
+  // Its English labels are swapped ("First Name" is the surname box), so the boxes are known by their technical names.
+  // The kind of stamp, a company, a vehicle and the payment are left to the person.
+  const tabioucom = () => location.hostname === 'tabioucom.mf.gov.dz';
+  const STAMP = { nin: 'nin', nom: 'last_name_', prenom: 'first_name_', DateNais: 'birth_date', Adresse: 'address', wilaya: 'res_wilaya', commune: 'res_commune', email: 'email', phone: 'phone' };
+  const strict = () => tabioucom() || eccp(); // these two refuse signs, or a whole alphabet
+  const cnas = () => /(^|\.)cnas\.dz$/.test(location.hostname); // El Hanaa takes the address in French only, whatever the language of its page
+  const isArabic = s => /[\u0600-\u06ff]/.test(s || '');
+  const arabicPage = e => eccp() ? /_ar$/.test(eccpKey(e) || '') : /[\u0600-\u06ff]/.test(labels(e)[0] || '');
+  function tabioucomKey(e) {
+    const n = control(e), k = !e.readOnly && (STAMP[n] || /^(NIN|Nom|Prenom)$/.test(n) && STAMP[n.toLowerCase()]) || null;
+    return /_name_$/.test(k) ? k + (arabicPage(e) ? 'ar' : 'fr') : k;
+  }
+  // It deletes accents and the other alphabet while typing, and refuses all signs except a dot in the address.
+  // As in a passport's code lines, an apostrophe is dropped from a name and a hyphen becomes a space.
+  function plain(key, s) {
+    if (!/_name_|_(last|first)_fr$|^address$/.test(key)) return s;
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[\u064b-\u0652\u0640]/g, '');
+    return (key === 'address' ? s.replace(eccp() ? /[^\p{L}\p{N}'\-,.()]+/gu : /[^\p{L}\p{N}.]+/gu, ' ') : s.replace(/['’`]/g, '').replace(/[^\p{L}]+/gu, ' ')).trim();
+  }
+
+  // ---- ECCP, Algérie Poste: the KYC form of a postal account (eccp.poste.dz/information-client) ----
+  // Known by technical names: its labels are not tied to the boxes. Work, income, source of money, the American and
+  // political questions and the consents are declarations: only the customer can answer them.
+  const eccp = () => location.hostname === 'eccp.poste.dz' && location.pathname.startsWith('/information-client');
+  const KYC = { nom: 'last_name_fr', prenom: 'first_name_fr', nom_arabe: 'last_name_ar', prenom_arabe: 'first_name_ar', date_n: 'birth_date', pays_n: 'birth_country', 'nat[]': 'nationality', nir: 'nin',
+    mother_last_name: 'mother_last_fr', mother_first_name: 'mother_first_fr', father_first_name: 'father_first_fr', client_wilaya: 'res_wilaya', client_code_postal: 'res_office', adresse: 'address', phone: 'phone', mail: 'email' };
+  const eccpKey = e => !e.readOnly && KYC[e.getAttribute('name')] || null;
+  // Its lists are drawn by Select2 over the real <select>, which is hidden.
+  const drawn = e => eccp() && e.matches('select.select2-hidden-accessible') ? e.nextElementSibling : null;
+  function wrongAccount(p) {
+    const nin = document.querySelector('input[name=nir]');
+    if (!nin) return null;
+    if (!visible(nin)) return { key: 'nin', why: 'the form is still closed. Press "تحديث KYC" on the page first, then Fill' };
+    return p.nin && /^\d{18}$/.test(nin.value) && nin.value !== p.nin ? { key: 'nin', why: 'the one already on this page is not this customer\'s. Check whose account it is; if it is right, empty that box and press Fill again' } : null;
+  }
+  // "26005 - AIN BOUCIF - AIN BOUCIF": code, commune, post office. The office named like the commune, or the only one there.
+  function office(e, commune) {
+    const rows = [...e.options].map(o => ({ o, part: o.text.split(' - ').map(x => x.trim()) })).filter(x => x.part.length >= 3);
+    const hit = best([...new Set(rows.map(x => x.part[1]))].map(text => ({ text, value: '' })), { fr: commune.fr, ar: commune.ar });
+    const there = hit ? rows.filter(x => x.part[1] === hit.text) : [];
+    return (there.length === 1 ? there[0] : there.find(x => tight(x.part.slice(2).join(' ')) === tight(hit.text)))?.o || null;
   }
 
   // ---- matching list options: sites spell places differently (OUM EL BOAUGHI, Tamanghasset, M'SILA) ----
@@ -136,19 +224,19 @@
   const calendarButton = e => e.closest('mat-form-field')?.querySelector('mat-datepicker-toggle button:not([disabled])');
   // Angular Material calendar: pick year, month, day by clicking, as a person would. Typing depends on the
   // site's language settings (many refuse it or swap day and month); the calendar is the same everywhere.
-  async function pickInCalendar(e, iso) {
+  async function pickInCalendar(e, iso, year = false) { // year: the box takes only a year
     const [y, m, d] = iso.split('-').map(Number), open = () => document.querySelector('mat-calendar');
     const cells = view => all(view + ' .mat-calendar-body-cell'), number = c => +latinDigits(c.textContent).replace(/\D/g, '');
     const choose = c => c && !c.matches('.mat-calendar-body-disabled,[aria-disabled=true]') && (c.click(), true);
     const pressIn = sel => { const b = open()?.querySelector(sel); return !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && (b.click(), true); };
     const picked = async () => {
       if (!open()) (calendarButton(e) || e).click();
-      if (!await until(open, 1500)) return false;
+      if (!await until(() => cells('mat-calendar').length, 1500)) return false; // it exists a moment before its buttons do
       // The title button goes day view -> years, and from any other view back to days.
       for (let i = 0; i < 3 && !cells('mat-multi-year-view').length; i++) { if (!pressIn('.mat-calendar-period-button')) return false; await wait(60); }
       for (let page = 0; page < 12; page++) {
         const years = cells('mat-multi-year-view'), hit = years.find(c => number(c) === y);
-        if (hit) { if (!choose(hit)) return false; break; }
+        if (hit) { if (!choose(hit)) return false; if (year) return !!await until(() => !open() && e.value, 1500); break; }
         if (!years.length || !pressIn(y < number(years[0]) ? '.mat-calendar-previous-button' : '.mat-calendar-next-button')) return false;
         await wait(60);
       }
@@ -164,7 +252,7 @@
     try { ok = await picked(); } finally { setTimeout(() => hide.remove(), 300); }
     if (open()) { document.querySelector('.cdk-overlay-backdrop')?.click(); await until(() => !open(), 1000); }
     const seen = (latinDigits(e.value).match(/\d+/g) || []).map(Number);
-    return ok && !e.classList.contains('ng-invalid') && seen.includes(d) && (seen.includes(y) || seen.includes(y % 100));
+    return ok && !e.classList.contains('ng-invalid') && (year || seen.includes(d)) && (seen.includes(y) || seen.includes(y % 100));
   }
   // Element UI (Vue) date box: it keeps showing what was typed until its panel closes, then only what it accepted.
   async function putElementDate(e, iso) {
@@ -181,6 +269,7 @@
   }
   async function putDate(e, iso) {
     if (e.closest('.el-date-editor')) return putElementDate(e, iso);
+    if (yearOnly(e)) return pickInCalendar(e, iso, true);
     const [y, m, d] = iso.split('-'), dmy = `${d}/${m}/${y}`, shows = () => e.value.replace(/[.\- ]/g, '/').trim();
     if (calendarButton(e) || e.matches('.mat-datepicker-input')) { if (await pickInCalendar(e, iso)) return true; if (e.disabled) return false; }
     if (e.type === 'date') { type(e, iso); return e.value === iso; }
@@ -192,10 +281,37 @@
     }
     type(e, ''); return false; // an empty date is safer than a wrong one
   }
+  let settled = false; // ECCP: the wilaya was already the right one
   async function putChoice(sel, e, v) {
+    if (eccp() && e.multiple) { // nationalities: add, never take one away
+      const o = best([...e.options].map(o => ({ text: o.text, value: o.value, ref: o })), v);
+      if (!o) return false;
+      if (!o.ref.selected) { o.ref.selected = true; e.dispatchEvent(new Event('change', { bubbles: true })); await wait(100); }
+      return o.ref.selected;
+    }
+    if (eccp() && e.name === 'client_wilaya') { // choosing it again would empty the list of post offices
+      const o = best([...e.options].map(o => ({ text: o.text, value: o.value })), v);
+      settled = !!o && e.value === o.value;
+      if (settled) return true;
+    }
+    if (eccp() && e.name === 'client_code_postal') { // the site sends this list after the wilaya
+      const list = () => at(sel) || e, commune = o => tight((o?.text || '').split(' - ')[1] || '');
+      const before = list().innerHTML;
+      if (!settled) await until(() => list().innerHTML !== before, 4000);
+      const o = await until(() => office(list(), v), 2000);
+      const mine = settled && list().selectedOptions[0], hit = mine && best([{ text: commune(mine), value: '' }], { fr: v.fr, ar: v.ar });
+      if (hit) return true; // an office of this commune was already chosen
+      if (!o) return false;
+      list().value = o.value; list().dispatchEvent(new Event('change', { bubbles: true })); await wait(400);
+      return list().value === o.value;
+    }
     if (e.matches('select')) {
-      const o = await until(() => best([...(document.querySelector(sel) || e).options].map(o => ({ text: o.text, value: o.value })), v), 8000);
-      const now = document.querySelector(sel) || e;
+      // Tabioucom: the communes of the wilaya chosen before stay in the list for a moment, and some have the same name.
+      const wilaya = tabioucom() && control(e) === 'commune' && document.querySelector('select[formcontrolname=wilaya]')?.value;
+      // Its Arabic spellings are often too far from the official ones, but its commune numbers are the official ones.
+      const find = l => best(l, v) || wilaya && l.find(o => o.value === v.code);
+      const o = await until(() => find([...(at(sel) || e).options].filter(o => !wilaya || o.value.startsWith(wilaya)).map(o => ({ text: o.text, value: o.value }))), 8000);
+      const now = at(sel) || e;
       if (!o) return false;
       now.value = o.value;
       now.dispatchEvent(new Event('input', { bubbles: true })); now.dispatchEvent(new Event('change', { bubbles: true }));
@@ -208,7 +324,7 @@
     const list = '.el-select-dropdown__item:not(.is-disabled),[role=option],mat-option,.ng-option,.ant-select-item-option,.select2-results__option';
     const close = async () => { document.querySelector('.cdk-overlay-backdrop')?.click(); if (e.closest('.el-select')) press(document.body); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(350); };
     for (const end = Date.now() + 8000; Date.now() < end;) {
-      const now = document.querySelector(sel) || e, trigger = now.querySelector('.mat-select-trigger,.mat-mdc-select-trigger,.ng-select-container') || now;
+      const now = at(sel) || e, trigger = now.querySelector('.mat-select-trigger,.mat-mdc-select-trigger,.ng-select-container') || now;
       press(trigger); await wait(400);
       const o = best(all(list).filter(x => x.getBoundingClientRect().height).map(x => ({ text: x.textContent.trim(), value: x.getAttribute('data-value') || '', ref: x })), v);
       if (o) { o.ref.click(); await wait(350); return alike(tight(now.matches('input') ? now.value : now.innerText), tight(o.text)) > .9; }
@@ -226,6 +342,7 @@
     if (!r.checked) { press(r.closest('label') || r); await wait(150); }
     return r.checked;
   }
+  const digits = (key, s) => { const n = s.replace(/\D/g, ''); return key === 'phone' ? n.replace(/^(00)?213(?=\d{8,9}$)/, '').replace(/^0/, '') : n; }; // 0555… is shown as +213 555…
   async function put(e, sel, key, v) {
     const isList = e.matches('select,mat-select,ng-select,[role=combobox]:not(input)') || !!e.closest('.el-select');
     if (key === 'sex') {
@@ -236,9 +353,11 @@
     if (isList) return putChoice(sel, e, v);
     if (/_date$/.test(key)) return putDate(e, v);
     if (e.readOnly) return false; // text put here would show, but the site would never receive it
-    const text = typeof v === 'object' ? (/[\u0600-\u06ff]/.test(labels(e)[0] || '') ? v.ar : v.fr) : v;
+    let text = typeof v === 'object' ? (/[\u0600-\u06ff]/.test(labels(e)[0] || '') ? v.ar : v.fr) : v;
+    if (strict()) text = plain(key, text);
     type(e, text); await wait(60);
-    return norm(e.value.replace(/_+/g, '')) === norm(text) || (key === 'phone' || key === 'nin') && e.value.replace(/\D/g, '') === text.replace(/\D/g, '');
+    if (strict() && key !== 'phone' && (norm(e.value) !== norm(text) || e.matches('.ng-invalid'))) { type(e, ''); return false; } // never leave half of it
+    return norm(e.value.replace(/_+/g, '')) === norm(text) || (key === 'phone' || key === 'nin') && digits(key, e.value) === digits(key, text);
   }
 
   // After a page reload the site gives back what it kept: leave those alone, or choosing them again reloads again.
@@ -252,18 +371,27 @@
   }
   // Some sites (e-casier) send the whole form and reload when a list changes. This page is then about to vanish.
   let leaving = false;
-  window.addEventListener('beforeunload', () => { leaving = true; });
+  window.addEventListener('beforeunload', () => { leaving = true; }, capture);
   const FAMILY = { C: ['أعزب', 'عزباء', 'عازب', 'أعزب(ة)', 'Célibataire'], M: ['متزوج', 'متزوجة', 'متزوج(ة)', 'Marié', 'Mariée', 'Marié(e)'], D: ['مطلق', 'مطلقة', 'مطلق(ة)', 'Divorcé', 'Divorcée', 'Divorcé(e)'], V: ['أرمل', 'أرملة', 'أرمل(ة)', 'Veuf', 'Veuve', 'Veuf(ve)'] };
-  const ORDER = k => /_wilaya$|_country$/.test(k) ? 1 : /_commune$/.test(k) ? 2 : 0;
+  const ORDER = k => /_wilaya$|_country$/.test(k) ? 1 : /_commune$|_office$/.test(k) ? 2 : 0;
   async function fill(profile, map, pid, resumed = false) {
+    const wrong = dgsn() ? wrongPerson(profile) : eccp() ? wrongAccount(profile) : null;
+    if (wrong) return { done: [], failed: [wrong], left: [] };
     const p = { ...profile }, other = who && who.sure && who.pid !== pid;
     who = null; // nothing is saved while we are filling
     for (const l of ['fr', 'ar']) p['full_name_' + l] = [p['last_name_' + l], p['first_name_' + l]].filter(Boolean).join(' ');
     for (const l of ['fr', 'ar']) p['mother_full_' + l] = p['mother_last_' + l] && p['mother_first_' + l] ? p['mother_last_' + l] + ' ' + p['mother_first_' + l] : '';
+    if (eccp()) p.res_office = p.res_commune;
     if (p.nin) p.nationality = { fr: 'Algérienne', ar: 'جزائرية' }; // only citizens have a NIN
     if (p.family_status) p.family_status = FAMILY[p.family_status];
+    if (tabioucom() && p.birth_presumed && p.birth_date) p.birth_date = p.birth_date.slice(0, 4) + '-01-01'; // "01/01/year in presumed case"
     if (p.birth_wilaya) p.birth_country = { fr: 'Algérie', ar: 'الجزائر' };
+    const homes = [p.address_fr, p.address].filter(Boolean); // the one in the language of the box, or the only one there is
+    const home = e => homes.find(a => isArabic(a) === (!cnas() && arabicPage(e))) || homes[0] || '';
+    p.address = homes[0] || '';
     const taught = new Map(map.map(m => [m.sel, m.key])), done = [], failed = [], radios = new Set(), jobs = [], seen = new Set();
+    // Bitaqa Desk made this address from the name. One already written on the page, by the person or the site, is worth more.
+    if (p.email_made && !other && fields().some(e => (taught.get(selector(e)) || want(e)) === 'email' && e.value?.trim() && norm(e.value) !== norm(p.email))) p.email = '';
     const find = () => { const found = []; for (const e of fields()) {
       const sel = selector(e);
       if (seen.has(sel) && e.type !== 'radio') continue;
@@ -283,37 +411,44 @@
     let batch = find();
     for (let round = 0; batch.length && round < 4; round++) { for (const j of batch) {
       jobs.push(j);
-      const v = p[j.key], e = document.querySelector(j.sel) || j.e;
+      const e = at(j.sel) || j.e, v = j.key === 'address' ? home(e) : p[j.key];
       // The previous customer's phone must not be sent with this one's form.
       if (!v && other && KEEP.has(j.key) && e.matches('input,textarea') && e.value) { type(e, ''); early.delete(j.sel); }
       if (!v) continue;
-      if (/_date$/.test(j.key) && !/^\d{4}-\d\d-\d\d$/.test(v)) { mark(e, false); failed.push({ key: j.key, why: 'the saved date is incomplete' }); continue; }
+      if (j.key === 'address' && cnas() && isArabic(v)) { mark(e, false); failed.push({ key: j.key, why: 'this website takes it in French only. Type it here, it is kept for next time' }); continue; }
+      if (j.key === 'birth_date' && p.birth_presumed && dgsn() && !yearOnly(e)) { mark(e, false); failed.push({ key: j.key, why: 'it is presumed on the card. Tick "مفترض / Présumé", then press Fill again' }); continue; }
+      if (/_date$/.test(j.key) && !/^\d{4}-\d\d-\d\d$/.test(v) && !yearOnly(e)) { mark(e, false); failed.push({ key: j.key, why: p.birth_presumed && j.key === 'birth_date' ? 'only a presumed date is saved. Type the full date this website expects' : 'the saved date is incomplete' }); continue; }
       let ok = false; try { ok = resumed && already(e, j.key, v) || await put(e, j.sel, j.key, v); } catch { ok = false; }
       if (!leaving) await wait(30);
       if (leaving) { await wait(45000); leaving = false; } // normally ends here, and the next page carries on
-      const now = document.querySelector(j.sel) || e; mark(now, ok); j.shown = now.value;
-      ok ? done.push(j.key) : failed.push({ key: j.key, why: 'the site did not accept it' });
+      const now = at(j.sel) || e; mark(now, ok); j.shown = now.value;
+      const alphabet = strict() && j.key === 'address' && /[\u0600-\u06ff]/.test(v) !== arabicPage(e); // saved in the other one
+      ok ? done.push(j.key) : failed.push({ key: j.key, why: j.key === 'res_office' ? 'choose the post office yourself' : alphabet ? `this ${eccp() ? 'box' : 'page'} takes only ${arabicPage(e) ? 'Arabic' : 'Latin'} letters. Type it${eccp() ? '' : ', or change the language of the website'}` : 'the site did not accept it' });
     }
       const lists = batch.some(j => ORDER(j.key));
       batch = await until(() => { const f = find(); return f.length ? f : null; }, lists ? 2500 : 300) || []; }
     for (const j of jobs.filter(j => done.includes(j.key) && j.e.matches('input:not([type=radio])'))) { // did a page update wipe it?
-      const e = document.querySelector(j.sel) || j.e;
+      const e = at(j.sel) || j.e;
       if (!e.value) { done.splice(done.indexOf(j.key), 1); failed.push({ key: j.key, why: 'the site cleared it' }); mark(e, false); }
     }
     // A site script may have changed something after we filled it: look once more at the dates.
     await wait(200);
     for (const j of jobs.filter(j => /_date$/.test(j.key) && done.includes(j.key))) {
-      const e = document.querySelector(j.sel) || j.e, [y, m, d] = p[j.key].split('-'), s = e.value.replace(/\D/g, '');
+      const e = at(j.sel) || j.e, [y, m, d] = p[j.key].split('-'), s = e.value.replace(/\D/g, '');
       if (e.value !== j.shown && s !== d + m + y && s !== y + m + d) { done.splice(done.indexOf(j.key), 1); failed.push({ key: j.key, why: 'the site changed the date' }); mark(e, false); }
     }
+    if (p.email_made && done.includes('email')) {
+      failed.push({ key: 'email', why: 'made from the name. Open this account before you send the form, or nothing sent to it arrives' });
+      for (const j of jobs.filter(j => j.key === 'email')) mark(at(j.sel) || j.e, false);
+    }
     const bad = new Set(jobs.filter(j => failed.some(f => f.key === j.key)).map(j => j.sel));
-    const left = fields().filter(e => e.type !== 'radio' && !bad.has(selector(e)) && (e.matches('select') ? e.selectedIndex <= 0 : e.matches('mat-select') ? e.classList.contains('mat-select-empty') || e.classList.contains('mat-mdc-select-empty') : e.matches('input,textarea') && !e.value))
+    const left = fields().filter(e => e.type !== 'radio' && !(tabioucom() && !control(e)) && !bad.has(selector(e)) && (e.matches('select') ? e.selectedIndex <= 0 : e.matches('mat-select') ? e.classList.contains('mat-select-empty') || e.classList.contains('mat-mdc-select-empty') : e.matches('input,textarea') && !e.value))
       .map(e => (labels(e)[0] || names(e)[0] || 'A field').replace(/\s+/g, ' ')).slice(0, 15);
     if (pid) {
       const proof = jobs.filter(j => PROOF.test(j.key) && done.includes(j.key) && j.shown).map(j => ({ sel: j.sel, shown: j.shown }));
       const before = Object.fromEntries([...early.values()].filter(x => !p[x.key]).map(x => [x.key, x.value]));
       early.clear(); base.clear(); hands.clear();
-      who = { pid, taught, proof, sure: true };
+      who = { pid, taught, proof, sure: true }; people.unshift(who);
       look(false);
       if (!other && Object.keys(before).length) tell(before, 'ask');
     }
@@ -322,19 +457,21 @@
 
   // ---- keeping what a person types: phone, parents, address... everything the card doesn't have ----
   // Only real typing or clicking counts, and only a value that changed, so the site's own defaults are never saved.
-  const KEEP = new Set(['family_status', 'profession', 'mother_full_fr', 'mother_full_ar', 'phone', 'email', 'address', 'birth_act', 'res_wilaya', 'res_commune', 'father_first_fr', 'mother_last_fr', 'mother_first_fr', 'father_first_ar', 'mother_last_ar', 'mother_first_ar']);
-  const PROOF = /^(nin|card_number|birth_date|(last|first|full)_name_..)$/;
+  const KEEP = new Set(['family_status', 'profession', 'mother_full_fr', 'mother_full_ar', 'phone', 'email', 'address', 'address_fr', 'birth_act', 'res_wilaya', 'res_commune', 'father_first_fr', 'mother_last_fr', 'mother_first_fr', 'father_first_ar', 'mother_last_ar', 'mother_first_ar']);
+  const PROOF = /^(nin|card_number|licence_number|birth_date|(last|first|full)_name_..)$/;
   const base = new Map(), early = new Map(); // field -> value last seen; typed before we knew the customer
   const hands = new Set(); // fields the person went into: a site may change the others by itself
   let who = null;
+  const people = []; // everyone filled on this page, newest first: a declarer and the owner of the documents
   const chosen = e => e.matches('select') ? (e.selectedIndex > 0 || e.value ? e.options[e.selectedIndex]?.text || '' : '')
     : e.matches('input,textarea') ? e.value : (e.querySelector('.mat-select-value-text,.mat-mdc-select-value-text,.ng-value-label') || { textContent: '' }).textContent;
   // Same customer still on the page? After sending, many sites empty the form and stay on the same page.
-  const same = () => who.sure && who.proof.length > 0 && who.proof.every(x => document.querySelector(x.sel)?.value === x.shown);
-  function look(tellAbout) {
+  const same = () => people.find(w => w.proof.length > 0 && w.proof.every(x => at(x.sel)?.value === x.shown));
+  function look(tellAbout, midway = false) { // midway: a box being typed in is not finished, leave it for later
     const news = {};
     for (const e of fields()) {
-      if (e.type === 'radio') continue;
+      if (e.type === 'radio' || /^confirm/i.test(control(e))) continue; // "type it again" only repeats the first box
+      if (midway && e === document.activeElement && e.matches('input,textarea')) continue;
       const sel = selector(e), key = who?.taught?.get(sel) || want(e);
       if (!KEEP.has(key)) continue;
       const v = chosen(e).trim(), old = base.get(sel);
@@ -345,22 +482,28 @@
     }
     if (!Object.keys(news).length) return;
     const sure = same();
+    if (sure) who = sure;
     tell(Object.fromEntries(Object.entries(news).map(([k, n]) => [k, n.v])), sure ? 'auto' : 'ask').then(r => {
-      for (const k in news) if (r?.saved.some(s => s === k || s.slice(0, -3) === k.slice(0, -3) || /^mother_full/.test(k) && /^mother_/.test(s))) { mark(news[k].e, true); news[k].e.title = 'Saved in Bitaqa Desk'; }
+      for (const k in news) if (r?.saved.some(s => s === k || s === k + '_fr' || s.slice(0, -3) === k.slice(0, -3) || /^mother_full/.test(k) && /^mother_/.test(s))) { mark(news[k].e, true); news[k].e.title = 'Saved in Bitaqa Desk'; }
     });
   }
   async function tell(values, mode) { try { return await chrome.runtime.sendMessage({ typed: { pid: who.pid, values, mode } }); } catch { return null; } }
   let later;
-  const soon = ev => { if (!ev.isTrusted) return; clearTimeout(later); later = setTimeout(() => look(true), 600); };
+  const soon = ev => { if (!ev.isTrusted) return; clearTimeout(later); later = setTimeout(() => look(true, ev.type === 'click'), 600); };
   window.addEventListener('focusin', ev => {
     if (!ev.isTrusted) return;
     const list = ev.target.closest?.('ng-select,mat-select,.el-select input'); if (list) hands.add(selector(list));
     for (const e of fields()) { const s = selector(e); if (!base.has(s) && e.type !== 'radio' && KEEP.has(who?.taught?.get(s) || want(e))) base.set(s, chosen(e).trim()); }
-  }, true);
-  window.addEventListener('input', ev => { if (ev.isTrusted && ev.target.matches?.('input,select,textarea')) hands.add(selector(ev.target)); }, true);
-  window.addEventListener('change', ev => { if (ev.isTrusted) look(true); }, true); // at once: the page may be leaving
-  window.addEventListener('click', soon, true); // lists that are not real <select>s
-  window.addEventListener('keyup', ev => { if (ev.key === 'Enter' || ev.key.startsWith('Arrow')) soon(ev); }, true);
+  }, capture);
+  window.addEventListener('input', ev => { if (ev.isTrusted && ev.target.matches?.('input,select,textarea')) hands.add(selector(ev.target)); }, capture);
+  window.addEventListener('change', ev => { if (ev.isTrusted) look(true); }, capture); // at once: the page may be leaving
+  // A phone mask (DGSN) takes over the keys and writes the value itself: no real input or change event reaches us.
+  const byHand = ev => { if (ev.isTrusted && ev.target.matches?.('input,textarea')) hands.add(selector(ev.target)); };
+  window.addEventListener('keyup', ev => { if ((ev.key.length === 1 || /^(Backspace|Delete)$/.test(ev.key)) && !ev.ctrlKey && !ev.metaKey) byHand(ev); }, capture);
+  window.addEventListener('paste', byHand, capture);
+  window.addEventListener('focusout', ev => { if (ev.isTrusted && ev.target.matches?.('input,textarea') && hands.has(selector(ev.target))) look(true); }, capture);
+  window.addEventListener('click', soon, capture); // lists that are not real <select>s
+  window.addEventListener('keyup', ev => { if (ev.key === 'Enter' || ev.key.startsWith('Arrow')) soon(ev); }, capture);
   // Next step of a form on a new page: we know whose form it was, but only suggest.
   try { chrome.runtime.sendMessage({ whose: true }).then(async r => {
     if (r?.job) { // the page reloaded in the middle of filling: carry on
@@ -379,14 +522,14 @@
   window.addEventListener('focusin', ev => {
     const e = dateBox(ev); if (!e || busy) return;
     e.readOnly = false; e.placeholder = 'jj/mm/aaaa'; e.inputMode = 'numeric'; e.autocomplete = 'off';
-  }, true);
+  }, capture);
   // Some sites open the calendar on a click in the box, which gets in the way. Its button and Alt+Down still open it.
   window.addEventListener('click', ev => {
     const e = dateBox(ev); if (!e) return;
     ev.stopImmediatePropagation();
     const before = e.value; // select all, so typing replaces the old date; Chrome drops the selection just after a click
     setTimeout(() => { if (before && e.value === before && document.activeElement === e) e.select(); });
-  }, true);
+  }, capture);
   window.addEventListener('input', async ev => {
     const e = dateBox(ev); if (!e || !e.value) return; // emptied: let the site know
     ev.stopImmediatePropagation();
@@ -404,7 +547,7 @@
     mark(e, ok);
     if (ok && document.activeElement === e) e.select();
     if (!ok) { type(e, ''); e.focus(); e.title = `${n.slice(0, 2)}/${n.slice(2, 4)}/${n.slice(4)}: the site refused this date`; } // never show a date the site doesn't have
-  }, true);
+  }, capture);
 
   let off = null;
   function pick(token) {
@@ -422,5 +565,5 @@
     return true;
   }
   function stopPick() { if (off) off(); off = null; }
-  window.__bitaqa = { fill, pick, stopPick, classify, best };
+  window.__bitaqa = { version: VERSION, alive, stop: () => life.abort(), fill, pick, stopPick, classify, best };
 })();

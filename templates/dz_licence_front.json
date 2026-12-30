@@ -1,0 +1,164 @@
+{
+  "name": "dz_licence_front",
+  "description": "Algerian biometric driving licence, front side.",
+  "card_size": [
+    856,
+    540
+  ],
+  "fields": {
+    "card_number": {
+      "box": [
+        0.69,
+        0.176,
+        0.198,
+        0.062
+      ],
+      "type": "text",
+      "lang": "latin",
+      "pattern": "^[A-Z0-9]\\d{8}$"
+    },
+    "issuing_authority": {
+      "box": [
+        0.48,
+        0.234,
+        0.41,
+        0.062
+      ],
+      "type": "place",
+      "lang": "arabic"
+    },
+    "issue_date": {
+      "box": [
+        0.505,
+        0.3,
+        0.185,
+        0.058
+      ],
+      "type": "date",
+      "lang": "latin"
+    },
+    "expiry_date": {
+      "box": [
+        0.505,
+        0.357,
+        0.185,
+        0.057
+      ],
+      "type": "date",
+      "lang": "latin"
+    },
+    "last_name_ar": {
+      "box": [
+        0.59,
+        0.494,
+        0.336,
+        0.059
+      ],
+      "type": "name",
+      "lang": "arabic"
+    },
+    "last_name_fr": {
+      "box": [
+        0.402,
+        0.54,
+        0.398,
+        0.056
+      ],
+      "type": "name",
+      "lang": "latin"
+    },
+    "first_name_ar": {
+      "box": [
+        0.59,
+        0.596,
+        0.336,
+        0.059
+      ],
+      "type": "name",
+      "lang": "arabic"
+    },
+    "first_name_fr": {
+      "box": [
+        0.402,
+        0.644,
+        0.398,
+        0.054
+      ],
+      "type": "name",
+      "lang": "latin"
+    },
+    "birth_date": {
+      "box": [
+        0.402,
+        0.696,
+        0.173,
+        0.056
+      ],
+      "type": "date",
+      "lang": "latin"
+    },
+    "birth_place_ar": {
+      "box": [
+        0.59,
+        0.693,
+        0.256,
+        0.061
+      ],
+      "type": "place",
+      "lang": "arabic"
+    },
+    "nin": {
+      "box": [
+        0.53,
+        0.752,
+        0.32,
+        0.056
+      ],
+      "type": "digits",
+      "lang": "latin",
+      "pattern": "^\\d{18}$"
+    },
+    "categories": {
+      "box": [
+        0.402,
+        0.818,
+        0.398,
+        0.06
+      ],
+      "type": "text",
+      "lang": "latin",
+      "pattern": "^(A1|A|BE|B|C1E|C1|CE|C|DE|D|F)( (A1|A|BE|B|C1E|C1|CE|C|DE|D|F))*$"
+    },
+    "sex": {
+      "box": [
+        0.402,
+        0.89,
+        0.058,
+        0.058
+      ],
+      "type": "sex",
+      "lang": "latin"
+    }
+  },
+  "blank_boxes": [
+    [
+      0.075,
+      0.26,
+      0.29,
+      0.56
+    ],
+    [
+      0.1,
+      0.8,
+      0.24,
+      0.165
+    ],
+    [
+      0.88,
+      0.888,
+      0.065,
+      0.065
+    ]
+  ],
+  "reference": "dz_licence_front_ref.png"
+}

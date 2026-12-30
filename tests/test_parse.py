@@ -18,10 +18,18 @@ from idocr.parse import clean_date, clean_sex, parse_field
     ("1971.xx.××", "1971"),
     ("XX.XX.1971", "1971"),
     ("1971.05.XX", "1971-05"),
+    ("XX/XX/1971", "1971"),
+    ("XX/05/1971", "1971-05"),
+    # Seen from the real OCR: lost dots, a comma, one X misread.
+    ("XXXX.1963", "1963"), ("XXXXX.1963", "1963"), ("XX.XX,1963", "1963"), ("1944,XXXXX", "1944"),
+    ("1971.XOXX", "1971"), ("1950/XX/3X", "1950"), ("1971.05XX", "1971-05"),
+    ("1998.03.1X", "1998-03"),     # not the 1st of March
     # Not dates.
     ("1971.XX.05", None),          # day known but month not: nonsense
     ("1998.13.01", None),          # month 13
     ("1971.AB.CD", None),
+    ("1971.XX05", None),
+    ("1998.03.14K", "1998-03-14"),  # a stray mark after a full date
     ("", None),
 ])
 def test_clean_date(raw, expected):

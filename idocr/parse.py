@@ -53,6 +53,9 @@ def clean_name(raw: str) -> str | None:
 def clean_date(raw: str) -> str | None:
     """Accept dd.mm.yyyy / dd/mm/yyyy / yyyy-mm-dd etc., return ISO yyyy-mm-dd."""
     text = raw.translate(DIGIT_FIXES)
+    # An X means "unknown", so look for that first: "1998.03.1X" must not become the 1st of March.
+    if REAL_X.search(text) and (value := clean_presumed_date(text)):
+        return value
     for pattern, order in ((r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", "ymd"),
                            (r"(\d{1,2})\D+(\d{1,2})\D+(\d{4})", "dmy"),
                            (r"(\d{2})(\d{2})(\d{4})", "dmy")):
@@ -67,6 +70,10 @@ def clean_date(raw: str) -> str | None:
 
 # What OCR returns for a printed "X": x, ×, K, or stray > < % when the X is blurry.
 UNKNOWN_PART = re.compile(r"[Xx×Kk><%*]{1,2}")
+REAL_X = re.compile(r"[Xx×Kk]")
+# The dots between the parts are often lost: "1971.XXXX", "XXXXX.1963", "1971.05XX".
+JOINED = [re.compile(p) for p in (r"(?P<y>\d{4})(?P<m>\d\d)(?P<x>[Xx×Kk><%*]{2,3})", r"(?P<x>[Xx×Kk><%*]{2,3})(?P<m>\d\d)(?P<y>\d{4})",
+                                  r"(?P<y>\d{4})(?P<x>.{3,5})", r"(?P<x>.{3,5})(?P<y>\d{4})")]
 
 
 def clean_presumed_date(text: str) -> str | None:
@@ -75,9 +82,9 @@ def clean_presumed_date(text: str) -> str | None:
     "1971.XX.XX" -> "1971",  "1971.05.XX" -> "1971-05",  "XX.XX.1971" -> "1971".
     The result is an ISO 8601 date with reduced precision.
     """
-    parts = [p for p in re.split(r"[.\-/\s]+", text.strip()) if p]
+    parts = [p for p in re.split(r"[.,:\-/\s]+", text.strip()) if p]
     if len(parts) != 3:
-        return None
+        return joined_presumed_date("".join(parts))
     if re.fullmatch(r"\d{4}", parts[0]):
         year, month, day = parts
     elif re.fullmatch(r"\d{4}", parts[2]):
@@ -88,7 +95,8 @@ def clean_presumed_date(text: str) -> str | None:
     def known(part: str) -> int | None:
         if re.fullmatch(r"\d{1,2}", part):
             return int(part)
-        if UNKNOWN_PART.fullmatch(part):
+        # One clear X is enough ("3X"): a part is printed either as two digits or as XX.
+        if UNKNOWN_PART.fullmatch(part) or len(part) == 2 and REAL_X.search(part):
             return None
         raise ValueError(part)  # neither a number nor XX: not a date
 
@@ -101,6 +109,20 @@ def clean_presumed_date(text: str) -> str | None:
     if not 1 <= m <= 12:
         return None
     return f"{year}-{m:02d}"
+
+
+def joined_presumed_date(text: str) -> str | None:
+    """The same without separators. One of the X's may be misread, not more."""
+    for pattern in JOINED:
+        if not (m := pattern.fullmatch(text)):
+            continue
+        month = m.groupdict().get("m")
+        if month:
+            if REAL_X.search(m["x"]) and 1 <= int(month) <= 12:
+                return f"{m['y']}-{month}"
+        elif len(REAL_X.findall(m["x"])) >= max(2, len(m["x"]) - 1):
+            return m["y"]
+    return None
 
 
 def is_presumed(value: str) -> bool:

@@ -2,7 +2,9 @@
 
 import gc
 import os
+import re
 import threading
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -13,13 +15,14 @@ from rapidocr.utils.process_img import get_rotate_crop_image, resize_image_withi
 
 from idocr import load_template, pipeline
 from idocr.align import align_card, find_card_corners, match_to_reference
-from idocr.parse import parse_field
+from idocr.parse import DIGIT_FIXES, parse_field
 from idocr.places import communes, wilayas
 
-from . import mrz
+from . import home, mrz, receipt
 
 OCR_LOCK = threading.Lock()  # one card at a time: the OCR engine is not thread-safe
 LOW_CONFIDENCE = 0.85
+PRESUMED = "Presumed on the card (XX/XX). Compare it; type a full date only if a website asks for one"
 PRINT_SCALE = 2
 FULL, QUICK = 2000, 1280  # longest side of the back when reading it, and when only looking for where the text is
 
@@ -89,9 +92,26 @@ def strip(img: np.ndarray, points: np.ndarray, part: float) -> bytes:
     return cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
 
 
+CATEGORY = re.compile("C1E|A1|C1|BE|CE|DE|[ABCDF]")
+OFFICE = re.compile(r"^\W*(بلدي[ةه]|دائر[ةه]|ولاي[ةه])\s+")
+
+
+def licence_text(name: str, raw: str) -> str:
+    """What was read on a driving licence, put the way parse_field expects it."""
+    if name == "card_number":  # a letter, then digits
+        raw = re.sub(r"\W", "", raw).upper()
+        return raw[:1] + raw[1:].translate(DIGIT_FIXES)
+    if name == "categories" and not re.search(r"\w", CATEGORY.sub("", raw.upper())):
+        return " ".join(CATEGORY.findall(raw.upper()))
+    if name == "issuing_authority":  # "بلدية الدار البيضاء - الجزائر"
+        return OFFICE.sub("", raw).replace("-", " ")
+    return raw
+
+
 class Reader:
     def __init__(self, template_path) -> None:
         self.template = load_template(template_path)
+        self.licence = load_template(Path(template_path).with_name("dz_licence_front.json"))
 
     def warm(self) -> None:
         """Load the reading models now, so the first card of the day isn't the slow one."""
@@ -109,11 +129,14 @@ class Reader:
         gc.collect()
 
     def front(self, img: np.ndarray) -> tuple[dict, dict]:
-        """Returns (fields, checks). checks = {field: reason to look at it}."""
+        """The ID card, or a driving licence (then fields["document"] says so).
+        Returns (fields, checks). checks = {field: reason to look at it}."""
         # The steps of idocr.extract_card, keeping H: finding the card again for the printed copy is slow.
-        t, pad, f = self.template, pipeline.PAD, {}
+        t, pad, f, licence, office = self.template, pipeline.PAD, {}, False, ""
         with OCR_LOCK:
             H = match_to_reference(img, t.reference)
+            if H is None and (other := match_to_reference(img, self.licence.reference)) is not None:
+                t, H, licence = self.licence, other, True
             if H is not None:
                 card = cv2.warpPerspective(img, H, t.card_size)
             else:
@@ -124,19 +147,28 @@ class Reader:
             for name, spec in t.fields.items():
                 x, y, w, h = t.pixel_box(name)
                 crop = card[max(y - pad, 0):y + h + pad, max(x - pad, 0):x + w + pad]
-                f[name] = parse_field(*engine.read_line(crop, spec.lang), spec.type, spec.pattern)
+                raw, sure = engine.read_line(crop, spec.lang)
+                if licence:
+                    if name == "issuing_authority" and (m := OFFICE.match(raw)):
+                        office = m[1][:-1] + "ة "
+                    raw = licence_text(name, raw)
+                f[name] = parse_field(raw, sure, spec.type, spec.pattern)
         out, check = {"flat": printable(img, H)}, {}
-        for name in ("card_number", "nin", "last_name_ar", "first_name_ar", "birth_date",
-                     "sex", "issue_date", "expiry_date", "blood_type"):
+        if licence:
+            out["document"] = "licence"
+        for name in (n for n, spec in t.fields.items() if spec.type != "place"):
             r = f[name]
             out[name] = r.value or ""
             if not r.valid:
                 check[name] = "Couldn't read this clearly"
             elif r.confidence < LOW_CONFIDENCE:
                 check[name] = "Not sure about this one"
-        if f["birth_date"].presumed:
-            out["birth_presumed"] = True
-            check["birth_date"] = "Presumed date on the card: enter the full date the site expects"
+            elif r.presumed and name != "birth_date":  # only a birth date can be printed with XX
+                check[name] = "Couldn't read this clearly"
+        if f["birth_date"].value:
+            out["birth_presumed"] = bool(f["birth_date"].presumed)
+        if out.get("birth_presumed"):
+            check["birth_date"] = PRESUMED
 
         for name, prefix in (("birth_place_ar", "birth"), ("issuing_authority", "res")):
             place, raw = f[name].place, f[name].value or f[name].raw
@@ -145,7 +177,9 @@ class Reader:
             out[f"{prefix}_wilaya"] = (communes()[cid]["wilaya"] if cid is not None
                                        else place.wilaya_code if place else None)
             if prefix == "res":
-                out["issuing_authority"] = raw
+                out["issuing_authority"] = office + raw
+                if licence and (not place or place.score < .9):
+                    check["issuing_authority"] = "Not sure about this one"
                 if place:
                     check["res_commune"] = "Guess: where the card was issued"
             elif cid is None:
@@ -157,6 +191,7 @@ class Reader:
         return out, check
 
     def back(self, img: np.ndarray) -> tuple[dict, dict]:
+        """The code lines of the ID card, or of a driving licence (then fields["document"] says so)."""
         img = resize_image_within_bounds(img, 30, FULL)[0]
         for view, boxes, quick in self._views(img):
             rows = self._read(view, boxes)
@@ -169,7 +204,7 @@ class Reader:
         cut = found.pop("name_cut", False)
         if line := found.pop("name_line", None):
             found["name_strip"] = strip(view, rows[line[0]][1], line[1])
-        check = {}
+        check = {"birth_date": PRESUMED} if found.get("birth_presumed") else {}
         for name in ("last_name_fr", "first_name_fr"):
             if not found[name]:
                 check[name] = "Couldn't split the name, please type it"
@@ -177,14 +212,33 @@ class Reader:
                 check[name] = "Long name, may be cut short on the card"
         return found, check
 
+    def receipt(self, img: np.ndarray) -> tuple[dict, dict]:
+        """A deposit receipt (وصل إيداع). Also gives the photo upright, and where each value is on it."""
+        small = max(img.shape[:2])
+        if small < 1600:  # sent through a chat app: the letters are too small to be found
+            img = cv2.resize(img, None, fx=1600 / small, fy=1600 / small, interpolation=cv2.INTER_CUBIC)
+        boxes = self._find(img, FULL)
+        for turn in likely_turns(boxes)[:2] if len(boxes) else ():
+            view, there = turned(img, boxes, turn)
+            crops = [get_rotate_crop_image(view, b) for b in there]
+            pieces = [receipt.Piece(*ar, *fr, box) for ar, fr, box in zip(read_lines(crops, "arabic"), read_lines(crops, "latin"), there)]
+            h, w = view.shape[:2]
+            if found := receipt.parse(pieces, w, h, lambda p: receipt.closer(get_rotate_crop_image(view, np.float32(p.box)), read_lines)):
+                fields, check, where = found
+                if fields.get("birth_presumed"):
+                    check["birth_date"] = PRESUMED
+                k = min(1.0, 1600 / max(h, w))
+                photo = cv2.resize(view, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else view
+                fields["flat"] = cv2.imencode(".jpg", photo, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+                fields["marks"] = {"ratio": round(w / h, 4), "boxes": where}
+                return fields, check
+        raise ValueError("This doesn't look like a deposit receipt (وصل إيداع). Lay it flat, show the whole sheet, try again.")
+
     def _views(self, img: np.ndarray):
         """The photo turned each way it may have been taken, likely ones first: (photo, text boxes, quick look?)."""
-        upright, sideways = (None, cv2.ROTATE_180), (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        turns, boxes = upright + sideways, self._find(img, QUICK)
+        boxes = self._find(img, QUICK)
+        turns = likely_turns(boxes)
         if len(boxes):
-            wide, tall = (np.linalg.norm(boxes[:, 0] - boxes[:, i], axis=1).sum() for i in (1, 3))
-            if tall > wide:
-                turns = sideways + upright
             for turn in turns[:2]:
                 view, there = turned(img, boxes, turn)
                 yield view, code_lines(there), True
@@ -218,6 +272,22 @@ class Reader:
                 rows.append([it])
         return [("".join(t for *_, t in sorted(r, key=lambda x: x[1])),
                  np.concatenate([b for *_, b, _ in r])) for r in rows]
+
+
+def read_lines(crops: list[np.ndarray], lang: str) -> list[tuple[str, float]]:
+    with OCR_LOCK:
+        out = pipeline.get_engine()._engine(lang)._load_rec_model()(TextRecInput(img=crops))
+    return list(zip(out.txts, out.scores))
+
+
+def likely_turns(boxes: np.ndarray) -> tuple:
+    """The 4 ways the photo may have been taken, likely ones first, from the shape of the lines of text on it."""
+    upright, sideways = (None, cv2.ROTATE_180), (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if len(boxes):
+        wide, tall = (np.linalg.norm(boxes[:, 0] - boxes[:, i], axis=1).sum() for i in (1, 3))
+        if tall > wide:
+            return sideways + upright
+    return upright + sideways
 
 
 def turned(img: np.ndarray, boxes: np.ndarray, turn: int | None) -> tuple[np.ndarray, np.ndarray]:
@@ -254,22 +324,33 @@ def nin_hints(f: dict, check: dict) -> dict:
     return out
 
 
+def same_presumed(one: str, other: str) -> bool:
+    """1971 and 1971-01-01 are the same presumed date: the back may code the unknown day and month as 01."""
+    short, long = sorted((one, other), key=len)
+    return long == (short + "-01-01")[:len(long)]
+
+
 def merge(draft: dict, checks: dict, side: str, fields: dict, new_checks: dict) -> None:
     """Add one side to a draft. Where both sides hold a value, compare them."""
     proven = set(fields.pop("verified", []))
     if side == "back":
         for name, value in fields.items():
             old = draft.get(name)
-            if not old or (name in checks and name in proven):
+            if name == "birth_date" and old and draft.get("birth_presumed"):
+                if not same_presumed(old, value):  # else the front shows the XX: its value and its note stay
+                    checks[name] = f"Front says {old}, back says {value}"
+            elif not old or (name in checks and name in proven):
                 draft[name] = value
                 checks.pop(name, None)
-            elif old != value and not (name == "birth_date" and draft.get("birth_presumed")):
+            elif old != value:
                 checks[name] = f"Front says {old}, back says {value}"
     else:
         for name, value in fields.items():
             old = draft.get(name)
             if name in ("birth_date", "expiry_date", "card_number", "sex") and old:
-                if value and old != value:
+                if name == "birth_date" and value and fields.get("birth_presumed") and same_presumed(old, value):
+                    pass  # the front shows the XX: its value and its note win
+                elif value and old != value:
                     new_checks[name] = f"Front says {value}, back says {old}"
                 elif value == old:
                     new_checks.pop(name, None)
@@ -284,7 +365,12 @@ def merge(draft: dict, checks: dict, side: str, fields: dict, new_checks: dict) 
 
 def fill_profile(p: dict) -> dict:
     """What the browser extension needs: names spelled out instead of list numbers."""
-    out = {k: v for k, v in p.items() if isinstance(v, str) and k not in ("id", "notes")}
+    p = {**p, **{k: v for k, v in home.of(p.get("res_commune")).items() if not p.get(k)}}
+    out = {k: v for k, v in p.items() if isinstance(v, str) and k not in ("id", "notes", "email_password")}
+    if p.get("birth_presumed") or 0 < len(p.get("birth_date") or "") < 10:
+        out["birth_presumed"] = True
+    if p.get("email") and p.get("email_made"):
+        out["email_made"] = True  # the extension says so: nothing sent to it arrives before the account is opened
     for prefix in ("birth", "res"):
         w, c = wilayas().get(p.get(f"{prefix}_wilaya")), p.get(f"{prefix}_commune")
         c = communes()[c] if isinstance(c, int) and 0 <= c < len(communes()) else None
