@@ -26,10 +26,10 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: The tag must match the version in setup/installer.iss
+      - name: The tag must match the version in app/__init__.py
         run: |
-          $version = [regex]::Match((Get-Content setup/installer.iss -Raw), '#define Version "([^"]+)"').Groups[1].Value
-          if ("v$version" -ne $env:TAG) { throw "Tag is $env:TAG but setup/installer.iss says $version" }
+          $version = [regex]::Match((Get-Content app/__init__.py -Raw), 'VERSION = "([^"]+)"').Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "Tag is $env:TAG but app/__init__.py says $version" }
           "VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Inno Setup

@@ -384,6 +384,10 @@ def merge(draft: dict, checks: dict, side: str, fields: dict, new_checks: dict) 
         draft.update(nin_hints(draft, checks))
 
 
+# The wilayas made in 2019 and the one each was part of, for sites that still know only 48.
+MADE_IN_2019 = {49: 1, 50: 1, 51: 7, 52: 8, 53: 11, 54: 11, 55: 30, 56: 33, 57: 39, 58: 47}
+
+
 def fill_profile(p: dict) -> dict:
     """What the browser extension needs: names spelled out instead of list numbers."""
     p = {**p, **{k: v for k, v in home.of(p.get("res_commune")).items() if not p.get(k)}}
@@ -399,6 +403,9 @@ def fill_profile(p: dict) -> dict:
         if w and w["code"] > 58 and c and c["wilaya"] != w["code"]:
             old = wilayas()[c["wilaya"]]  # for sites that don't have the newest wilayas yet
             out[f"{prefix}_wilaya"]["old"] = {"fr": old["fr"], "ar": old["ar"], "code": f"{old['code']:02d}"}
+        if w and (was := MADE_IN_2019.get(c["wilaya"] if w["code"] > 58 and c else w["code"])):
+            older = wilayas()[was]
+            out[f"{prefix}_wilaya"]["of48"] = {"fr": older["fr"], "ar": older["ar"], "code": f"{was:02d}"}
         # Sites number communes as wilaya + rank: post code 17031 is 1731 on the CNAS site.
         out[f"{prefix}_commune"] = c and {"fr": c["fr"], "ar": c["ar"],
                                           "code": c["post_code"][:2] + c["post_code"][3:]}

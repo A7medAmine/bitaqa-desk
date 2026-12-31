@@ -1,8 +1,8 @@
 // Runs inside the website's page. Finds fields, fills them, then reads each one back.
-// It never presses Send, ticks a box or touches a CAPTCHA or password.
+// It never presses Send, ticks a box or touches a CAPTCHA. A password box gets only this customer's password for this website.
 (() => {
   // A tab opened before an update still runs the older copy of this file: take over from it. Same number as in manifest.json.
-  const VERSION = '1.16', old = window.__bitaqa;
+  const VERSION = '1.19', old = window.__bitaqa;
   if (old && old.version === VERSION && old.alive()) return;
   if (old && old.stop) old.stop();
   const life = new AbortController(), capture = { capture: true, signal: life.signal };
@@ -90,8 +90,10 @@
   // The same name can be used in several steps of one page, and only the step on screen counts.
   const at = sel => { const m = all(sel); return m.find(visible) || m[0] || null; };
   function want(e) {
-    const rule = dgsn() ? dgsnKey(e) : tabioucom() ? tabioucomKey(e) : eccp() ? eccpKey(e) : undefined;
-    if (rule !== undefined) return rule;
+    const rule = dgsn() ? dgsnKey(e) : tabioucom() ? tabioucomKey(e) : eccp() ? eccpKey(e) : nif() ? nifKey(e) : undefined;
+    return rule !== undefined ? rule : byLabel(e);
+  }
+  function byLabel(e) {
     const ls = labels(e);
     if (ls.some(l => NEVER.test(norm(l))) || names(e).some(n => NEVER.test(norm(n)))) return null;
     // One label can stand for two lists, "birth commune: [choose the wilaya] [choose the commune]": the list's own first line knows.
@@ -106,7 +108,7 @@
   function selector(e) {
     const fc = e.getAttribute('formcontrolname');
     if (fc) return `[formcontrolname="${CSS.escape(fc)}"]`;
-    if (e.id && !/(^|[-_:])(mat|cdk|j_idt|react|radix|:r)|\d{3,}|-\d+$/i.test(e.id)) return '#' + CSS.escape(e.id);
+    if (e.id && !/(^|[-_:])(mat|cdk|j_idt|react|radix|:r)|\d{3,}|-\d+$/i.test(e.id)) { const id = '#' + CSS.escape(e.id); return at(id)?.tagName === e.tagName ? id : e.tagName.toLowerCase() + id; } // NIF: the box around a list has the same id
     if (e.name) return `${e.tagName.toLowerCase()}[name="${CSS.escape(e.name)}"]`;
     const parts = [];
     for (let n = e; n && n !== document.body; n = n.parentElement) parts.unshift(n.tagName.toLowerCase() + ':nth-child(' + ([...n.parentElement.children].indexOf(n) + 1) + ')');
@@ -183,6 +185,30 @@
     const hit = best([...new Set(rows.map(x => x.part[1]))].map(text => ({ text, value: '' })), { fr: commune.fr, ar: commune.ar });
     const there = hit ? rows.filter(x => x.part[1] === hit.text) : [];
     return (there.length === 1 ? there[0] : there.find(x => tight(x.part.slice(2).join(' ')) === tight(hit.text)))?.o || null;
+  }
+
+  // ---- NIF, the tax number of a person (nifenligne.mf.gov.dz/PPH) ----
+  // Only what the ID card says. The trade register or craftsman card, its number and date, the place of work and the
+  // tax office are about the business: by their labels alone they would get the ID card's number and date.
+  const nif = () => location.hostname === 'nifenligne.mf.gov.dz' && /^\/PPH\//i.test(location.pathname);
+  const TAX = { NOM: 'last_name_fr', PR: 'first_name_fr', JR: 'birth_date', MS: 'birth_date', AN: 'birth_date', WN: 'birth_wilaya', CN: 'birth_commune' };
+  const PART = { AN: 0, MS: 1, JR: 2 }; // the birth date is three boxes: year, month, day
+  const datePart = e => nif() ? PART[e.name] : undefined;
+  function nifKey(e) {
+    if (e.readOnly) return null;
+    const k = TAX[e.name] || byLabel(e);
+    return /^(nin|sex|birth_(date|wilaya|commune)|(last|first|full)_name_..)$/.test(k)
+      || /^(card_number|issue_date|expiry_date|issuing_authority)$/.test(k) && labels(e).some(l => /identite|\bcni\b/.test(norm(l))) ? k : null;
+  }
+  const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  function putDatePart(e, iso) {
+    const part = datePart(e), n = +iso.split('-')[part];
+    if (!e.matches('select')) { type(e, iso.split('-')[part]); return +e.value === n; }
+    const real = [...e.options].filter(o => o.text.trim()), is = s => /^\d+$/.test(s.trim()) && +s === n;
+    const o = real.find(o => is(o.text) || part === 1 && norm(o.text).split(' ').includes(MONTHS[n - 1])) || real.find(o => is(o.value));
+    if (!o) return false;
+    e.value = o.value; e.dispatchEvent(new Event('change', { bubbles: true }));
+    return e.value === o.value;
   }
 
   // ---- matching list options: sites spell places differently (OUM EL BOAUGHI, Tamanghasset, M'SILA) ----
@@ -307,11 +333,16 @@
       list().value = o.value; list().dispatchEvent(new Event('change', { bubbles: true })); await wait(400);
       return list().value === o.value;
     }
+    if (nif() && e.name === 'WN') { // choosing it again would load the communes again, over the one chosen meanwhile
+      const o = best([...e.options].map(o => ({ text: o.text, value: o.value })), v);
+      if (o && e.value === o.value) return true;
+    }
     if (e.matches('select')) {
-      // Tabioucom: the communes of the wilaya chosen before stay in the list for a moment, and some have the same name.
-      const wilaya = tabioucom() && control(e) === 'commune' && document.querySelector('select[formcontrolname=wilaya]')?.value;
-      // Its Arabic spellings are often too far from the official ones, but its commune numbers are the official ones.
-      const find = l => best(l, v) || wilaya && l.find(o => o.value === v.code);
+      // Tabioucom and NIF: the communes of the wilaya chosen before stay in the list for a moment, and some have the same name.
+      const wilaya = tabioucom() && control(e) === 'commune' ? document.querySelector('select[formcontrolname=wilaya]')?.value
+        : nif() && e.name === 'CN' && /^\d+$/.test(at('select[name=WN]')?.value) && at('select[name=WN]').value.padStart(2, '0');
+      // Tabioucom's Arabic spellings are often too far from the official ones, but its commune numbers are the official ones.
+      const find = l => best(l, v) || tabioucom() && wilaya && l.find(o => o.value === v.code);
       const o = await until(() => find([...(at(sel) || e).options].filter(o => !wilaya || o.value.startsWith(wilaya)).map(o => ({ text: o.text, value: o.value }))), 8000);
       const now = at(sel) || e;
       if (!o) return false;
@@ -352,6 +383,7 @@
       if (e.matches('select')) { const o = [...e.options].find(o => new RegExp(v === 'M' ? 'homme|masc|^m$|^h$|^male|ذكر' : 'femme|femi|^f$|^female|انثي').test(norm(o.text))); if (!o) return false; e.value = o.value; e.dispatchEvent(new Event('change', { bubbles: true })); return true; }
       return isList && putChoice(sel, e, v === 'M' ? ['Homme', 'Masculin', 'ذكر', 'Male', 'M'] : ['Femme', 'Féminin', 'أنثى', 'Female', 'F']);
     }
+    if (datePart(e) !== undefined && key === 'birth_date') return putDatePart(e, v);
     if (isList) return putChoice(sel, e, v);
     if (/_date$/.test(key)) return putDate(e, v);
     if (e.readOnly) return false; // text put here would show, but the site would never receive it
@@ -360,6 +392,80 @@
     type(e, text); await wait(60);
     if (strict() && key !== 'phone' && (norm(e.value) !== norm(text) || e.matches('.ng-invalid'))) { type(e, ''); return false; } // never leave half of it
     return norm(e.value.replace(/_+/g, '')) === norm(text) || (key === 'phone' || key === 'nin') && digits(key, e.value) === digits(key, text);
+  }
+
+  // ---- passwords ----
+  // Bitaqa Desk makes and keeps them, another one for each website, and a website is only ever given its own. A sign-up
+  // form gets a new one, or the one it got last time; a sign-in form only one saved before. Codes and bank cards never.
+  const PASSWORD = /pass|\bpwd\b|\bmdp\b|مرور|كلمه سر|رمز سري/, NOT_ONE = /passeport|passport|\botp\b|\bpin\b|cvv|cvc|captcha|\bcode\b|carte|\bcard\b|bancaire|edahabia|ذهبيه|بطاقه|تحقق/;
+  const OLD = /\bold\b|ancien|actuel|current|قديم|حالي/, NEW = /\bnew\b|nouveau|جديد/, AGAIN = /conf|again|repe[at]|retap|ressais|resais|\bre (pass|enter|type)|encore|اعد|اعاده|تاكيد/;
+  const USER = /utilisateur|user ?name|\blogin\b|pseudo|اسم مستخدم/, ABOUT = /_name_|_(last|first|full)_|^birth_(wilaya|commune|country)$|^sex$/;
+  const SIGN_UP = /regist|inscri|sign-?up|enrol|(compte|account)[-_/]?creat|creat[^/]*(compte|account)/i, SIGN_IN = /log-?in|sign-?in|connexion/i;
+  const says = (e, r) => { const l = labels(e); return (l.length ? l : names(e).map(n => n.split(/[:$.]/).pop())).some(x => r.test(norm(x))); }; // "login:code" is not a login
+  const formOf = e => e.form || e.closest('form') || document.body;
+  function passwordForm(taught) {
+    const boxes = all('input[type=password]').filter(e => { const key = taught.get(selector(e));
+      return !e.disabled && visible(e) && key !== 'skip' && (key === 'site_password' || [...labels(e), ...names(e)].some(l => PASSWORD.test(norm(l))) && !says(e, NOT_ONE)); });
+    const forms = [...new Set(boxes.map(formOf))].map(form => {
+      const mine = boxes.filter(e => formOf(e) === form), is = (e, r) => [...labels(e), ...names(e)].some(l => r.test(norm(l)));
+      // The old password beside the new one: someone is changing it, and only they know which is which.
+      if (mine.length > 1 && mine.some(e => is(e, OLD) || !is(e, NEW) && !is(e, AGAIN) && mine.some(x => is(x, NEW)))) return null;
+      const here = location.pathname + location.hash;
+      const make = mine.length > 1 || taught.get(selector(mine[0])) === 'site_password' || SIGN_UP.test(here) && !SIGN_IN.test(here)
+        || fields().some(e => formOf(e) === form && ABOUT.test(taught.get(selector(e)) || want(e) || ''));
+      return { form, make, sels: mine.map(selector), boxes: mine };
+    }).filter(Boolean);
+    return forms.find(f => f.make) || forms[0] || null;
+  }
+  // What the account is opened with, in the same form: a user name, an e-mail address, a phone number.
+  function openedWith(form, taught) {
+    const out = {};
+    for (const e of fields()) {
+      if (!e.matches('input:not([type=radio])') || formOf(e) !== form) continue;
+      const key = taught.get(selector(e)) || want(e), k = key === 'email' || key === 'phone' ? key : !key && says(e, USER) && !says(e, /captcha/) ? 'username' : '';
+      if (k && !out[k]) out[k] = e;
+    }
+    return out;
+  }
+  const written = boxes => Object.fromEntries(Object.entries(boxes).map(([k, e]) => [k, e.value.trim()]));
+  const askPassword = async account => { try { return await chrome.runtime.sendMessage({ account }) || {}; } catch { return { error: 'the extension was updated. Reload this page, then press Fill again' }; } };
+  let watched = null; // the sign-up form filled last: what the person corrects there is saved too
+  async function putPassword(taught, pid, other) { // null: nothing to do here
+    watched = null;
+    const f = passwordForm(taught); if (!f) return null;
+    const now = () => f.sels.map((s, i) => at(s) || f.boxes[i]), own = e => e.value && !other && !e.matches(':autofill');
+    const typed = f.boxes.some(own), agreed = f.boxes.every(own) && new Set(f.boxes.map(e => e.value)).size === 1 ? f.boxes[0].value : '';
+    if (typed && !f.make) return null;
+    const watch = password => { watched = { pid, taught, form: f.form, sels: f.sels, password, last: JSON.stringify([password, written(openedWith(f.form, taught))]) }; };
+    if (typed && !agreed) { watch(''); return { why: 'you started typing one. Finish it, and it is saved with the customer' }; }
+    const longest = Math.min(...f.boxes.map(e => e.maxLength).filter(n => n > 0)), shortest = Math.max(0, ...f.boxes.map(e => e.minLength));
+    const a = await askPassword({ pid, make: f.make, password: agreed, shortest, longest: isFinite(longest) ? longest : 0, ...written(openedWith(f.form, taught)) });
+    if (a.error) { if (f.make) watch(''); return { why: a.error }; }
+    if (!a.password) return null; // a sign-in form, and no account of this customer is known here
+    if (!agreed) for (const e of now()) { type(e, a.password); await wait(60); }
+    if (!f.make) { // the account may have been opened with another address than the customer's of today
+      const { username, email } = openedWith(f.form, taught);
+      if (username && (a.username || a.email) && !own(username)) type(username, a.username || a.email);
+      if (email && a.email && email.value !== a.email) type(email, a.email);
+    }
+    await wait(60);
+    const ok = now().every(e => e.value === a.password && e.validity.valid && !e.matches('.ng-invalid'));
+    for (const e of now()) { mark(e, ok); if (ok) e.title = 'Saved in Bitaqa Desk'; }
+    if (f.make) watch(a.password);
+    return ok ? { ok } : { why: 'this website did not accept it. Type another one, and it is saved with the customer' };
+  }
+  // Only a change made in the password box itself counts: some sites replace the password with a code of it when the form is sent.
+  function follow(box) {
+    const w = watched, sel = selector(box); if (!w || !who || who.pid !== w.pid || formOf(box) !== w.form) return;
+    if (who.proof.length && same()?.pid !== w.pid || w.sels.some(s => !at(s)?.value && !hands.has(s))) { watched = null; return; } // sent, or someone else's form
+    if (w.sels.includes(sel)) { const v = new Set(w.sels.map(s => at(s)?.value || '')); if (v.size > 1 || v.has('')) return; w.password = [...v][0]; }
+    const opened = written(openedWith(w.form, w.taught)), now = JSON.stringify([w.password, opened]);
+    if (!w.password || now === w.last) return;
+    w.last = now;
+    askPassword({ pid: w.pid, password: w.password, ...opened }).then(a => {
+      for (const s of w.sels) { const e = at(s); if (e) { mark(e, !a.error); e.title = a.error ? 'Not saved in Bitaqa Desk: ' + a.error : 'Saved in Bitaqa Desk'; } }
+      if (a.error) w.last = '';
+    });
   }
 
   // After a page reload the site gives back what it kept: leave those alone, or choosing them again reloads again.
@@ -388,6 +494,7 @@
     if (p.nin) p.nationality = { fr: 'Algérienne', ar: 'جزائرية' }; // only citizens have a NIN
     if (p.family_status) p.family_status = FAMILY[p.family_status];
     if (tabioucom() && p.birth_presumed && p.birth_date) p.birth_date = p.birth_date.slice(0, 4) + '-01-01'; // "01/01/year in presumed case"
+    if (nif() && p.birth_wilaya) p.birth_wilaya = p.birth_wilaya.of48 || p.birth_wilaya.old || p.birth_wilaya; // it only knows the 48 older ones
     if (p.birth_wilaya) p.birth_country = { fr: 'Algérie', ar: 'الجزائر' };
     const homes = [p.address_fr, p.address].filter(Boolean); // the one in the language of the box, or the only one there is
     const home = e => homes.find(a => isArabic(a) === (!cnas() && arabicPage(e))) || homes[0] || '';
@@ -420,6 +527,13 @@
       if (!v) continue;
       if (j.key === 'address' && cnas() && isArabic(v)) { mark(e, false); failed.push({ key: j.key, why: 'this website takes it in French only. Type it here, it is kept for next time' }); continue; }
       if (j.key === 'birth_date' && p.birth_presumed && dgsn() && !yearOnly(e)) { mark(e, false); failed.push({ key: j.key, why: 'it is presumed on the card. Tick "مفترض / Présumé", then press Fill again' }); continue; }
+      if (j.key === 'birth_date' && p.birth_presumed && datePart(e) !== undefined) { // only the year is known
+        if (datePart(e)) continue;
+        const ok = putDatePart(e, v), box = at('input[type=checkbox][name=PRES],input[type=checkbox]#PRES'); mark(e, ok); j.shown = e.value;
+        if (ok) done.push(j.key);
+        if (!ok || !box?.checked) failed.push({ key: j.key, why: ok ? 'it is presumed on the card, so only the year is filled. Tick "Présumé" yourself' : 'the site did not accept it' });
+        continue;
+      }
       if (/_date$/.test(j.key) && !/^\d{4}-\d\d-\d\d$/.test(v) && !yearOnly(e)) { mark(e, false); failed.push({ key: j.key, why: p.birth_presumed && j.key === 'birth_date' ? 'only a presumed date is saved. Type the full date this website expects' : 'the saved date is incomplete' }); continue; }
       let ok = false; try { ok = resumed && already(e, j.key, v) || await put(e, j.sel, j.key, v); } catch { ok = false; }
       if (!leaving) await wait(30);
@@ -436,7 +550,7 @@
     }
     // A site script may have changed something after we filled it: look once more at the dates.
     await wait(200);
-    for (const j of jobs.filter(j => /_date$/.test(j.key) && done.includes(j.key))) {
+    for (const j of jobs.filter(j => /_date$/.test(j.key) && done.includes(j.key) && j.shown !== undefined)) {
       const e = at(j.sel) || j.e, [y, m, d] = p[j.key].split('-'), s = e.value.replace(/\D/g, '');
       if (e.value !== j.shown && s !== d + m + y && s !== y + m + d) { done.splice(done.indexOf(j.key), 1); failed.push({ key: j.key, why: 'the site changed the date' }); mark(e, false); }
     }
@@ -444,6 +558,8 @@
       failed.push({ key: 'email', why: 'made from the name. Open this account before you send the form, or nothing sent to it arrives' });
       for (const j of jobs.filter(j => j.key === 'email')) mark(at(j.sel) || j.e, false);
     }
+    const secret = pid ? await putPassword(taught, pid, other) : null;
+    if (secret) secret.ok ? done.push('site_password') : failed.push({ key: 'site_password', why: secret.why });
     const bad = new Set(jobs.filter(j => failed.some(f => f.key === j.key)).map(j => j.sel));
     const left = fields().filter(e => e.type !== 'radio' && !(tabioucom() && !control(e)) && !bad.has(selector(e)) && (e.matches('select') ? e.selectedIndex <= 0 : e.matches('mat-select') ? e.classList.contains('mat-select-empty') || e.classList.contains('mat-mdc-select-empty') : e.matches('input,textarea') && !e.value))
       .map(e => (labels(e)[0] || names(e)[0] || 'A field').replace(/\s+/g, ' ')).slice(0, 15);
@@ -455,7 +571,7 @@
       look(false);
       if (!other && Object.keys(before).length) tell(before, 'ask');
     }
-    return jobs.length || left.length ? { done, failed, left } : null;
+    return jobs.length || left.length || secret ? { done, failed, left } : null;
   }
 
   // ---- keeping what a person types: phone, parents, address... everything the card doesn't have ----
@@ -499,7 +615,7 @@
     for (const e of fields()) { const s = selector(e); if (!base.has(s) && e.type !== 'radio' && KEEP.has(who?.taught?.get(s) || want(e))) base.set(s, chosen(e).trim()); }
   }, capture);
   window.addEventListener('input', ev => { if (ev.isTrusted && ev.target.matches?.('input,select,textarea')) hands.add(selector(ev.target)); }, capture);
-  window.addEventListener('change', ev => { if (ev.isTrusted) look(true); }, capture); // at once: the page may be leaving
+  window.addEventListener('change', ev => { if (!ev.isTrusted) return; look(true); if (ev.target.matches?.('input')) follow(ev.target); }, capture); // at once: the page may be leaving
   // A phone mask (DGSN) takes over the keys and writes the value itself: no real input or change event reaches us.
   const byHand = ev => { if (ev.isTrusted && ev.target.matches?.('input,textarea')) hands.add(selector(ev.target)); };
   window.addEventListener('keyup', ev => { if ((ev.key.length === 1 || /^(Backspace|Delete)$/.test(ev.key)) && !ev.ctrlKey && !ev.metaKey) byHand(ev); }, capture);
@@ -553,13 +669,13 @@
   }, capture);
 
   let off = null;
-  function pick(token) {
+  function pick(token, key) {
     stopPick();
     const h = ev => {
       let e = ev.target.closest('input,select,textarea,mat-select,ng-select,[role=combobox]') || ev.target.closest('.ui-selectonemenu')?.querySelector('select') || ev.target.closest('label')?.control || ev.target.closest('mat-form-field')?.querySelector('input,mat-select,textarea');
       if (!e) return;
       ev.preventDefault(); ev.stopImmediatePropagation();
-      if (/^(password|checkbox|hidden|submit)$/.test(e.type)) return;
+      if (/^(checkbox|hidden|submit)$/.test(e.type) || key !== 'skip' && (e.type === 'password') !== (key === 'site_password')) return; // a password never goes where it can be read
       if (/_(focus|filter)$/.test(e.id)) e = e.closest('.ui-selectonemenu')?.querySelector('select') || e;
       chrome.runtime.sendMessage({ token, picked: { sel: selector(e), label: labels(e)[0] || '' } }); stopPick();
     };

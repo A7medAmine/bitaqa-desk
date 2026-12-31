@@ -5,7 +5,22 @@ const LABELS = { last_name_fr: 'Nom', first_name_fr: 'Prénom', last_name_ar: '�
   licence_number: 'Driving licence no.', licence_categories: 'Licence categories', licence_issue_date: 'Licence issued on', licence_expiry_date: 'Licence expires on', licence_authority: 'Licence issued by',
   phone: 'Phone', email: 'Email', address_fr: 'Adresse', address: 'العنوان', res_wilaya: 'Home wilaya', res_commune: 'Home commune', res_office: 'Post office',
   father_first_fr: 'Prénom du père', mother_last_fr: 'Nom de la mère', mother_first_fr: 'Prénom de la mère', father_first_ar: 'اسم الأب', mother_last_ar: 'لقب الأم', mother_first_ar: 'اسم الأم',
-  mother_full_fr: 'Nom et prénom de la mère', mother_full_ar: 'لقب واسم الأم', nationality: 'Nationality', family_status: 'Family situation', profession: 'Profession' };
+  mother_full_fr: 'Nom et prénom de la mère', mother_full_ar: 'لقب واسم الأم', nationality: 'Nationality', family_status: 'Family situation', profession: 'Profession', site_password: 'Website password' };
+// The websites this extension was checked on, each at the page where its form starts. The icons are kept in the
+// extension (sites folder), so opening the panel asks nothing of the websites.
+const SITES = [
+  ['Criminal record', 'e-casier, Ministry of Justice', 'https://e-casier.mjustice.dz/', 'justice'],
+  ['Birth certificate 12S', 'Sign-up, Ministry of the Interior', 'https://demande12s.interieur.gov.dz/Ar/WFInscription.aspx', 'interior'],
+  ['Lost or stolen documents', 'e-declaration, DGSN police', 'https://www.dgsn.dz/e-declaration', 'police'],
+  ['Tax number NIF', 'Personne physique, nifenligne', 'https://nifenligne.mf.gov.dz/PPH/FormulairePhysique.asp', 'dgi'],
+  ['Tax stamps', 'Tabioucom', 'https://tabioucom.mf.gov.dz/', 'dgi'],
+  ['CNAS non-affiliation certificate', 'El Hanaa', 'https://elhanaa.cnas.dz/attestation_no_affiliation.xhtml', 'cnas'],
+  ['CNAS account', 'El Hanaa sign-up', 'https://elhanaa.cnas.dz/inscription.xhtml', 'cnas'],
+  ['CASNOS non-affiliation certificate', 'Damancom', 'https://damancom.casnos.dz/non-affiliation', 'casnos'],
+  ['CASNOS', 'Damancom', 'https://damancom.casnos.dz/', 'casnos'],
+  ['Postal account KYC', 'ECCP, Algérie Poste. Sign in first', 'https://eccp.poste.dz/information-client', 'poste'],
+  ['Auto-entrepreneur', 'ANAE sign-up', 'https://anae.dz/user/ae/register', 'anae'],
+  ['Dzair Digital Services', 'DZDS', 'https://dzds.dz/', 'dzds']];
 let key = '', chosen = null, latest = '';
 
 function el(tag, text, props = {}) { const e = Object.assign(document.createElement(tag), props); if (text) e.textContent = text; return e; }
@@ -57,9 +72,26 @@ async function refresh() {
 }
 // Cards sent from the phone can't be filled in before a person has checked them on the PC.
 async function inbox() {
-  let n = 0; try { n = (await api('status')).waiting; } catch { /* an older Bitaqa Desk doesn't say */ }
+  let n = 0; try { const s = await api('status'); n = s.waiting; await renew(s.extension); } catch { /* an older Bitaqa Desk doesn't say */ }
   $('inbox').hidden = !n; $('inbox').firstElementChild.textContent = `${n} scanned card${n === 1 ? '' : 's'} to check`;
 }
+// An update of Bitaqa Desk replaces the files of this extension; the browser takes them when the extension is restarted.
+async function renew(there) {
+  const old = !!there && there !== chrome.runtime.getManifest().version;
+  if (old && $('old').hidden) {
+    const tried = (await chrome.storage.local.get('restarted')).restarted === there; // restarted, and still not that one
+    $('old').firstElementChild.textContent = tried ? 'Bitaqa Desk came with another version of this extension. In Bitaqa Desk, open Setup and load its folder again.'
+      : 'Bitaqa Desk was updated, and this extension with it. Restart it, open it again, and reload the website you were on.';
+    $('old').lastElementChild.hidden = tried;
+  }
+  $('old').hidden = !old;
+}
+$('old').lastElementChild.onclick = async () => {
+  const { ask } = await chrome.storage.session.get('ask'); // kept in memory only, so a restart forgets it
+  if (Object.keys(ask || {}).length) { msg('First save or drop what was typed on the website, it is waiting below.'); $('msg').dataset.kind = ''; return; }
+  await chrome.storage.local.set({ restarted: (await api('status')).extension });
+  chrome.runtime.reload();
+};
 async function openDesk() {
   try { await fetch(DESK); } catch { msg(OFF); $('msg').dataset.kind = 'conn'; return; }
   const [tab] = await chrome.tabs.query({ url: DESK });
@@ -107,16 +139,26 @@ async function showWaiting() {
 }
 chrome.storage.session.onChanged.addListener(showWaiting);
 async function showValues() {
-  if (!chosen) return $('values').replaceChildren();
+  const id = chosen; if (!id) return $('values').replaceChildren();
   try {
-    const p = await api('person/' + chosen);
-    $('values').replaceChildren(...Object.keys(LABELS).filter(k => flat(p, k)).flatMap(k => {
-      const s = el('span'); s.append(el('small', LABELS[k]), flat(p, k));
-      const b = el('button', 'Copy'); b.onclick = async () => { await navigator.clipboard.writeText(flat(p, k)); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); };
+    const p = await api('person/' + id);
+    // The e-mail password comes only while this list is open. An older Bitaqa Desk doesn't give it.
+    const mail = $('copies').open ? await api(`person/${id}/mailbox`).catch(() => ({})) : {};
+    if (id !== chosen) return; // another customer was chosen meanwhile
+    const row = (label, text, name, act) => {
+      const s = el('span'), b = el('button', name); s.append(el('small', label), text);
+      b.onclick = async () => { try { await act(); } catch (e) { msg(e.message); $('msg').dataset.kind = ''; return; } if (name !== 'Copy') return showValues(); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); };
       return [s, b];
-    }));
+    };
+    // Through the app, so it stays out of the clipboard history and leaves the clipboard after a minute.
+    const secret = async () => { if (!(await api(`person/${id}/clip`, { method: 'POST' })).ok) await navigator.clipboard.writeText(mail.email_password); };
+    const rows = Object.keys(LABELS).filter(k => k !== 'email' && flat(p, k)).flatMap(k => row(LABELS[k], flat(p, k), 'Copy', () => navigator.clipboard.writeText(flat(p, k))));
+    const first = p.email ? row(p.email_made ? 'Email, suggested from the name' : 'Email', p.email, 'Copy', () => navigator.clipboard.writeText(p.email))
+      : 'email' in mail && !mail.email_password ? row('Email and password', 'None yet', 'Suggest', () => api(`person/${id}/mailbox`, { method: 'POST' })) : [];
+    $('values').replaceChildren(...first, ...(mail.email_password ? row('Email password', mail.email_password, 'Copy', secret) : []), ...rows);
   } catch { /* shown by refresh */ }
 }
+$('copies').ontoggle = showValues;
 
 // ---- the page ----
 async function page() {
@@ -170,6 +212,7 @@ function report(host, done, failed, left) {
   box.classList.toggle('warn', failed.length > 0);
   if (failed.length) box.append(items('Check these yourself', failed.map(f => `${LABELS[f.key]}: ${f.why}`)));
   if (left.length) box.append(items('Still empty', left));
+  if (done.includes('site_password')) box.append(el('p', "The password for this website is on the customer's page in Bitaqa Desk."));
   if (done.length) box.append(el('p', 'Read the form before you send it.'));
 }
 $('teach').onclick = async () => {
@@ -185,7 +228,7 @@ $('teach').onclick = async () => {
       const on = (m, s) => { if (s.id === chrome.runtime.id && s.tab?.id === tab.id && m.picked && m.token === token) finish(m.picked); };
       const finish = v => { clearTimeout(timer); chrome.runtime.onMessage.removeListener(on); inject(tab.id, () => window.__bitaqa.stopPick(), []).catch(() => {}); resolve(v); };
       chrome.runtime.onMessage.addListener(on);
-      inject(tab.id, t => window.__bitaqa.pick(t), [token]).catch(reject);
+      inject(tab.id, (t, k) => window.__bitaqa.pick(t, k), [token, $('what').value]).catch(reject);
     });
     if (got) {
       const map = ((await chrome.storage.local.get(mapKey))[mapKey] || []).filter(m => m.sel !== got.sel);
@@ -215,5 +258,13 @@ $('pair').onclick = async () => {
 };
 $('connect').onsubmit = async e => { e.preventDefault(); key = $('key').value.trim(); await chrome.storage.local.set({ key }); msg(''); refresh(); };
 $('q').oninput = refresh;
+$('sites').lastElementChild.append(...SITES.map(([name, what, href, icon]) => {
+  const a = el('a', '', { href, title: new URL(href).hostname }), text = el('span', name);
+  text.append(el('small', what));
+  a.append(el('img', '', { src: `sites/${icon}.png`, alt: '', width: 32, height: 32 }), text);
+  a.onclick = e => { e.preventDefault(); chrome.tabs.create({ url: href }); };
+  return a;
+}));
+chrome.storage.local.get('sites_closed').then(s => { $('sites').open = !s.sites_closed; $('sites').ontoggle = () => chrome.storage.local.set({ sites_closed: !$('sites').open }); });
 $('what').append(...Object.entries(LABELS).filter(([k]) => k !== 'nationality' && k !== 'res_office').map(([value, t]) => el('option', t, { value })), el('option', 'Leave this field alone', { value: 'skip' }));
 chrome.storage.local.get('key').then(s => { key = s.key || ''; refresh(); setInterval(refresh, 2500); });

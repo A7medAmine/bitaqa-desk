@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import segno
 
-from . import account, clip, latin, licence, netguard
+from . import account, clip, latin, licence, netguard, update
 from .vault import MAX_FILE, Vault
 # reader and typed are imported where they are used: they load the card reading libraries, and the page
 # should not wait for those.
@@ -85,6 +85,7 @@ class App:
     def __init__(self, data: Path = DATA) -> None:
         self.data = data
         self.vault = Vault(data / "customers.db")
+        self.update = update.Updater(data / "update")
         self.drafts: dict[str, dict] = {}
         self.photos: dict[str, dict] = {}
         self.sessions: set[str] = set()
@@ -708,7 +709,7 @@ class Desk(Base):
             return self.welcome(app.unlock(password))
         if not signed_in:
             raise PermissionError("Locked")
-        if path not in (["api", "drafts"], ["api", "pair"]) or method != "GET":  # the page polls these by itself
+        if path not in (["api", "drafts"], ["api", "pair"], ["api", "update"]) or method != "GET":  # the page polls these by itself
             app.last_use = time.time()
         self.signed_in(method, path)
 
@@ -726,7 +727,21 @@ class Desk(Base):
             case ("GET", "api", "pair"):
                 p = app.pairing
                 self.reply({"code": p["code"] if p and p["answer"] is None and time.time() - p["at"] < PAIR_LIFE else None,
-                            "app": time.time() - app.app_seen < LIVE})
+                            "app": time.time() - app.app_seen < LIVE, "update": app.update.version})
+            case ("GET", "api", "update"):
+                self.reply({**app.update.state(), "auto": app.config.get("check_updates", True)})
+            case ("POST", "api", "update"):
+                match data.get("do"):
+                    case "check" | "get" as what:
+                        app.update.start(what)
+                    case "install":
+                        if app.drafts:
+                            raise ValueError("Save or delete the scanned cards first, or they are lost")
+                        app.update.install()
+                    case "auto":
+                        app.config["check_updates"] = bool(data.get("on"))
+                        app.save_config()
+                self.reply({"ok": True})
             case ("POST", "api", "pair"):
                 with app.guard:
                     if app.pairing and app.pairing["code"] == data.get("code"):
@@ -820,6 +835,10 @@ class Desk(Base):
             case ("DELETE", "api", "people", pid, "visit", vid):
                 p = vault.people[pid]
                 self.reply(vault.save({**p, "visits": [v for v in p["visits"] if v["id"] != vid]}))
+            case ("DELETE", "api", "people", pid, "accounts", aid):
+                with app.guard:
+                    p = vault.people[pid]
+                    self.reply(vault.save({**p, "accounts": [a for a in p.get("accounts") or [] if a["id"] != aid]}))
             case ("GET", "api", "day"):
                 self.reply(app.day(date.fromisoformat(self.q.get("d") or date.today().isoformat())))
             case ("GET", "api", "photo", pid, side) if side in PHOTOS or side == "names":
@@ -863,7 +882,7 @@ class Desk(Base):
             raise PermissionError("Locked")
         match (method, *path):
             case ("GET", "status"):  # the panel asks this by itself, so it must not count as use
-                self.reply({"waiting": len(app.drafts), "phone": time.time() - app.app_seen < LIVE})
+                self.reply({"waiting": len(app.drafts), "phone": time.time() - app.app_seen < LIVE, "extension": extension_version()})
             case ("GET", "people"):
                 self.reply([brief(p) for p in app.vault.search(self.q.get("q", ""), 12)])
             case ("GET", "person", pid):
@@ -892,8 +911,40 @@ class Desk(Base):
                         app.last_use = time.time()
                         app.vault.save({**person, **save, **({"email_made": False} if "email" in save else {})})
                 self.reply({"saved": [k for k, v in save.items() if v is not None], "ask": ask})
+            # For the panel only, never part of what is sent into a website's page: the address and its password, to copy.
+            case ("GET", "person", pid, "mailbox"):
+                self.reply({k: app.vault.people[pid].get(k) for k in MAILBOX})
+            case ("POST", "person", pid, "mailbox"):  # someone saved before these were made by themselves
+                with app.guard:
+                    person = app.vault.people[pid]
+                    app.last_use = time.time()
+                    if not person.get("email") and not person.get("email_password"):
+                        person = app.vault.save({**person, **account.both(person, taken=app.addresses()), "email_made": True})
+                self.reply({k: person.get(k) for k in MAILBOX})
+            case ("POST", "person", pid, "clip"):
+                secret = app.vault.people[pid].get("email_password")
+                self.reply({"ok": bool(secret) and clip.copy(secret)})
+            case ("POST", "person", pid, "account"):  # a website asks for a password: the one of this customer there
+                data = json.loads(self.raw)
+                with app.guard:
+                    if pid not in app.vault.people:
+                        return self.reply({"error": "This customer was deleted"}, 404)
+                    person = app.vault.people[pid]
+                    save, answer = account.on_site(person, str(data.get("site") or ""), data)
+                    app.last_use = time.time()
+                    if save:
+                        app.vault.save({**person, **save})
+                self.reply(answer)
             case _:
                 raise KeyError
+
+
+def extension_version() -> str | None:
+    """The one in the folder. An update replaces the folder, but the browser goes on with the old one until it is restarted."""
+    try:
+        return json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 @lru_cache(maxsize=16)

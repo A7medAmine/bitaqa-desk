@@ -2,7 +2,7 @@
 
 Python calls an audit hook before each connection. This one refuses every address
 that is not on this PC or the local network. A hook cannot be removed once added,
-so it stays on until the program closes.
+so it stays on until the program closes. Updates come through another process, see github.py.
 """
 
 import ipaddress

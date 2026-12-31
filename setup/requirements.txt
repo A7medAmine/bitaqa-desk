@@ -9,6 +9,7 @@ arabic-reshaper
 python-bidi
 pystray==0.19.5
 pyinstaller==6.22.3
+certifi
 # needed by rapidocr, which is installed separately so it does not bring a second OpenCV
 pyclipper
 omegaconf

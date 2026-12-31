@@ -176,7 +176,7 @@ def test_the_extension_hears_about_waiting_cards_only_with_its_key(app, live, ph
     app.scan(photo, "front", JOB)
     live("hello")
     before = app.last_use
-    assert ask(app.config["ext_key"]) == {"waiting": 1, "phone": True}
+    assert ask(app.config["ext_key"]) == {"waiting": 1, "phone": True, "extension": server.extension_version()}
     assert app.last_use == before and json.loads(live("hello")[1])["extension"] is True
     with pytest.raises(urllib.error.HTTPError):
         ask("wrong")

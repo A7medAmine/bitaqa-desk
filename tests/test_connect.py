@@ -158,3 +158,45 @@ def test_every_file_the_pages_ask_for_is_there():
         assert (WEB / "fonts" / name if name.endswith("woff2") else WEB / name).is_file()
     text = "".join((WEB / f).read_text(encoding="utf-8") for f in ("desk.html", "desk.css", "desk.js", "phone.html"))
     assert set(re.findall(r"(?:/static/|TOKEN/)([\w.]+)", text)) <= set(STATIC)
+
+
+def test_the_panel_can_show_and_copy_the_mailbox(app, desk, monkeypatch):
+    copied = []
+    monkeypatch.setattr(server.clip, "copy", lambda text: bool(copied.append(text) or True))
+    app.vault.setup("long-password")
+    mine = app.vault.save({"last_name_fr": "BENALI", "email": "own@mail.dz", "email_password": "Mail@11"})["id"]
+    none = app.vault.save({"last_name_fr": "KACI", "first_name_fr": "AMEL", "birth_date": "1998-03-04"})["id"]
+    own = app.vault.save({"last_name_fr": "SAIDI", "email": "saidi@mail.dz"})["id"]
+    key = {"X_Bitaqa_Key": app.config["ext_key"]}
+    assert desk(f"ext/person/{mine}/mailbox")[0] == 403
+    assert desk(f"ext/person/{mine}/mailbox", **key)[1] == {"email": "own@mail.dz", "email_made": None, "email_password": "Mail@11"}
+    assert "Mail@11" not in json.dumps(desk(f"ext/person/{mine}", **key)[1])  # this one goes into the website's page
+    assert desk(f"ext/person/{mine}/clip", {"x": 1}, **key)[1] == {"ok": True} and copied == ["Mail@11"]
+    assert desk(f"ext/person/{none}/clip", {"x": 1}, **key)[1] == {"ok": False} and len(copied) == 1
+    made = desk(f"ext/person/{none}/mailbox", {"x": 1}, **key)[1]
+    assert made["email"] == "amelkaci98@gmail.com" and made["email_made"] is True and made["email_password"].startswith("AmelKAC@")
+    assert desk(f"ext/person/{none}/mailbox", {"x": 1}, **key)[1] == made == desk(f"ext/person/{none}/mailbox", **key)[1]  # only once
+    assert desk(f"ext/person/{own}/mailbox", {"x": 1}, **key)[1]["email_password"] is None  # their own address is left alone
+    app.lock()
+    assert desk(f"ext/person/{mine}/mailbox", **key)[0] == 403
+
+
+def test_a_website_password_is_made_saved_and_deleted(app, desk):
+    app.vault.setup("long-password")
+    pid = app.vault.save({"last_name_fr": "BENALI", "first_name_fr": "YACINE", "phone": "0555123456"})["id"]
+    key, me = {"X_Bitaqa_Key": app.config["ext_key"]}, {"Cookie": f"desk={app.sign_in()}", "Origin": f"http://127.0.0.1:{server.DESK}"}
+    ask = f"ext/person/{pid}/account"
+    assert desk(ask, {"site": "anae.dz", "make": True})[0] == 403  # not the extension
+    said = desk(ask, {"site": "anae.dz", "make": True, "email": "a@b.dz"}, **key)[1]
+    assert desk(ask, {"site": "anae.dz"}, **key)[1]["password"] == said["password"]
+    assert desk(ask, {"site": "cnas.dz"}, **key)[1] == {"password": None}
+    assert desk(ask, {"site": "nowhere"}, **key)[0] == 422 and desk("ext/person/gone/account", {"site": "a.dz"}, **key)[1] == {"error": "This customer was deleted"}
+    assert said["password"] not in json.dumps(desk(f"ext/person/{pid}", **key)[1])
+    desk(f"ext/person/{pid}", {"values": {"email": "c@d.dz"}, "mode": "auto"}, **key)  # what is typed later leaves it alone
+    kept = desk(f"people/{pid}", **me)[1]
+    assert [(a["site"], a["email"], a["password"]) for a in kept["accounts"]] == [("anae.dz", "a@b.dz", said["password"])] and kept["email"] == "c@d.dz"
+    door = f"http://127.0.0.1:{server.DESK}/api/people/{pid}/accounts/{kept['accounts'][0]['id']}"
+    urllib.request.urlopen(urllib.request.Request(door, method="DELETE", headers=me), timeout=20)
+    assert app.vault.people[pid]["accounts"] == [] and app.vault.people[pid]["phone"] == "0555123456"
+    app.lock()
+    assert desk(ask, {"site": "anae.dz", "make": True}, **key)[0] == 403

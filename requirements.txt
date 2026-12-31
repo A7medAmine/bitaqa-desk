@@ -8,3 +8,4 @@ cryptography
 segno
 arabic-reshaper
 python-bidi
+certifi

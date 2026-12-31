@@ -300,7 +300,7 @@ async function poll() {
 }
 let beat = 0; const tick = () => { peek().catch(() => {}); poll().catch(() => {}); pairing(); }; // while the page is hidden, look only twice a minute
 // The lock screen: opens by itself when the password was typed in the browser extension.
-async function peek() { if (P || !$('.gate')) return; const s = await (await fetch('/api/state?peek=1')).json(); if (s.open && !P && $('.gate')) await boot(); }
+async function peek() { if (P || updating || !$('.gate')) return; const s = await (await fetch('/api/state?peek=1')).json(); if (s.open && !P && $('.gate')) await boot(); }
 setInterval(() => { if (!document.hidden || ++beat % 20 === 0) tick(); }, 1500);
 document.addEventListener('visibilitychange', () => document.hidden || tick());
 
@@ -338,11 +338,15 @@ const person = safe(async (id, edit = false) => {
   const w = P.communes[p.birth_commune], facts = [['NIN', p.nin], ['Card number', p.card_number], ['Born on', dmy(p.birth_date)], ['Born in', w && w[1]], ['Birth act no.', p.birth_act], ['Phone', p.phone], ['Card expires', dmy(p.expiry_date)], ['Driving licence', p.licence_number], ['Categories', p.licence_categories], ['Licence expires', dmy(p.licence_expiry_date)], ['Adresse', p.address_fr], ['العنوان', p.address], ['Father', p.father_first_fr || p.father_first_ar], ['Mother', `${p.mother_last_fr || p.mother_last_ar || ''} ${p.mother_first_fr || p.mother_first_ar || ''}`.trim()]].filter(f => f[1]);
   const latin = `${p.last_name_fr || ''} ${p.first_name_fr || ''}`.trim(), arabic = `${p.last_name_ar || ''} ${p.first_name_ar || ''}`.trim();
   const services = `<table><tbody>${p.visits.slice().reverse().map(v => `<tr><td class="quiet">${new Date(v.at * 1e3).toLocaleString('fr-DZ', { dateStyle: 'short', timeStyle: 'short', hour12: false })}</td><td>${esc(v.service)}</td><td class="num">${v.price} DA</td><td class="num"><button class="plain danger" data-v="${v.id}" aria-label="Remove ${esc(v.service)}">${icon('trash-2')}</button></td></tr>`).join('')}</tbody></table>`;
+  // One password for each website, made when its sign-up form was filled from the extension.
+  const sites = (p.accounts || []).slice().reverse(), fact = (l, v) => v ? `<button type="button" data-copy="${esc(v)}" title="Copy"><small>${l}</small><b>${esc(v)}</b>${icon('copy')}</button>` : '';
+  const websites = `<section class="panel" id="websites"><h2>Website accounts</h2>${sites.map((a, i) => `<div class="site"><div class="row"><b class="grow">${esc(a.site)}</b><button type="button" class="plain" data-peek="${i}">Show password</button><button type="button" class="plain danger" data-account="${esc(a.id)}" data-n="${esc(a.site)}" aria-label="Delete the account of ${esc(a.site)}">${icon('trash-2')}</button></div>
+    <div class="facts">${fact('User name', a.username)}${fact('E-mail', a.email)}${fact('Phone', a.phone)}<button type="button" data-secret="${i}" title="Copy"><small>Password</small><b>••••••••</b>${icon('copy')}</button></div><p class="quiet">Form filled on ${new Date(a.at * 1e3).toLocaleDateString('fr-DZ')}</p></div>`).join('')}</section>`;
   app.innerHTML = `<div class="head"><button type="button" id="later" aria-label="Back">${icon('arrow-left')}</button><span class="face">${esc((latin || arabic).split(/\s+/).slice(0, 2).map(w => w[0]).join(latin ? '' : ' '))}</span><div><h1>${esc(latin || arabic || 'No name')}</h1>${latin && arabic ? `<span class="quiet" lang="ar">${esc(arabic)}</span>` : ''}</div>${p.expiry_date ? expired(p.expiry_date) ? '<span class="pill bad">Card expired</span>' : '<span class="pill good">Card valid</span>' : ''}${expired(p.licence_expiry_date) ? '<span class="pill bad">Licence expired</span>' : ''}<span class="grow"></span>
     <span class="row" id="view" ${edit ? 'hidden' : ''}>${p.photos.some(s => /^(front|back|licence|licence_back)$/.test(s)) ? `<button type="button" id="pr">${icon('printer')}Print card</button>` : ''}<button type="button" id="edit" class="main">${icon('pencil')}Edit</button></span></div>
    <div class="person" id="read" ${edit ? 'hidden' : ''}><div class="stack"><section class="panel" id="account"><div class="row filehead"><h2 class="grow">E-mail account</h2>${p.email_password ? '<button type="button" class="plain" id="peek">Show password</button>' : ''}</div>
     ${p.email || p.email_password ? `<div class="facts">${p.email ? `<button type="button" data-copy="${esc(p.email)}" title="Copy"><small>Address</small><b>${esc(p.email)}</b>${icon('copy')}</button>` : ''}${p.email_password ? `<button type="button" id="secret" title="Copy"><small>Password</small><b>••••••••</b>${icon('copy')}</button>` : ''}</div>${p.email && p.email_made ? '<p class="unopened">Made from the name, not opened yet. <button type="button" class="plain">It\'s open now</button></p>' : ''}`
-      : `<p class="none">No e-mail yet. <button type="button" id="mk">Make one from the name</button></p>`}</section><section class="panel"><h2>Information</h2><div class="facts">${facts.map(([l, v]) => `<button type="button" data-copy="${esc(v)}" title="Copy"><small>${l}</small><b>${esc(v)}</b>${icon('copy')}</button>`).join('')}</div></section></div>
+      : `<p class="none">No e-mail yet. <button type="button" id="mk">Make one from the name</button></p>`}</section>${sites.length ? websites : ''}<section class="panel"><h2>Information</h2><div class="facts">${facts.map(([l, v]) => `<button type="button" data-copy="${esc(v)}" title="Copy"><small>${l}</small><b>${esc(v)}</b>${icon('copy')}</button>`).join('')}</div></section></div>
    <div class="stack">   <section class="panel"><h2>Services</h2><form id="v" class="service"><input id="service" list="sv" placeholder="What did you do?" aria-label="Service" required><datalist id="sv"></datalist><input id="price" type="number" min="0" step="any" placeholder="Price in DA" aria-label="Price in DA"><button class="main">${icon('plus')}Add</button></form>${p.visits.length ? services : '<p class="none">No services yet.</p>'}</section>
    <section class="panel" id="files"><div class="row filehead"><h2 class="grow">Files <span class="quiet" id="many"></span></h2>${p.unkept.length ? `<button type="button" id="keep">${icon('image-plus')}Keep the scanned photo${p.unkept.length > 1 ? 's' : ''}</button>` : ''}<label class="button main">${icon('plus')}Add files<input type="file" id="add" multiple aria-label="Add files"></label></div><div id="drawer"></div></section></div></div>
    <form id="e" ${edit ? '' : 'hidden'}>${form(p, {}, id, p.photos, `<button type="button" id="del" class="danger">${icon('trash-2')}Delete customer</button><span class="row"><button type="button" id="cancel">Cancel</button><button class="main save">Save changes</button></span>`)}</form>`;
@@ -352,7 +356,10 @@ const person = safe(async (id, edit = false) => {
   $$('[data-copy]').forEach(b => b.onclick = safe(async () => { await navigator.clipboard.writeText(b.dataset.copy); toast(`${$('small', b).textContent} copied`); }));
   const box = $('#account'), save = async data => { await api('people/' + id, 'PUT', data); person(id); };
   if ($('#secret')) $('#secret').onclick = safe(() => copySecret(p.email_password));
-  if ($('#peek')) $('#peek').onclick = e => { const b = $('#secret b'), hidden = b.textContent !== p.email_password; b.textContent = hidden ? p.email_password : '••••••••'; e.target.textContent = hidden ? 'Hide password' : 'Show password'; };
+  const peekAt = (b, text) => e => { const hidden = b.textContent !== text; b.textContent = hidden ? text : '••••••••'; e.target.textContent = hidden ? 'Hide password' : 'Show password'; };
+  if ($('#peek')) $('#peek').onclick = peekAt($('#secret b'), p.email_password);
+  sites.forEach((a, i) => { $(`[data-secret="${i}"]`).onclick = safe(() => copySecret(a.password)); $(`[data-peek="${i}"]`).onclick = peekAt($(`[data-secret="${i}"] b`), a.password); });
+  $$('[data-account]').forEach(b => b.onclick = safe(async () => { if (confirm(`Delete the password kept for ${b.dataset.n}? The account on the website itself stays.`)) { await api(`people/${id}/accounts/${b.dataset.account}`, 'DELETE'); person(id); } }));
   if ($('#mk')) $('#mk').onclick = safe(async () => save({ ...await api('account', 'POST', { make: 'both', person: p }), email_made: true }));
   if ($('.unopened button', box)) $('.unopened button', box).onclick = safe(() => save({ email_made: false }));
   files(id);
@@ -419,19 +426,56 @@ async function day() {
 
 // ---- setup ----
 async function setup() {
-  const ph = await api('phone'); if (tab !== 'setup') return;
+  const [ph, up] = await Promise.all([api('phone'), api('update')]); if (tab !== 'setup') return;
   const days = ph.last_backup ? Math.floor((Date.now() / 1e3 - ph.last_backup) / 86400) : null;
   app.innerHTML = `<div class="head"><h1>Setup</h1></div><div class="setup">
-   <section class="panel pad stack"><h2>Browser extension</h2><p class="quiet">It fills the websites. Do this once, in Chrome, Edge or Brave.</p><ol><li>Open <code>chrome://extensions</code> and turn on Developer mode.</li><li>Press Load unpacked and choose this folder:<br><code>${esc(ph.ext_path)}</code></li><li>Click the extension's icon and press Connect. This page asks you to say yes.</li></ol><button id="of">Open the folder</button>
+   <div class="stack"><section class="panel pad stack"><h2>Browser extension</h2><p class="quiet">It fills the websites. Do this once, in Chrome, Edge or Brave.</p><ol><li>Open <code>chrome://extensions</code>, turn on Developer mode and leave it on.</li><li>Press Load unpacked and choose this folder:<br><code>${esc(ph.ext_path)}</code></li><li>Click the extension's icon and press Connect. This page asks you to say yes.</li></ol><button id="of">Open the folder</button>
    <details><summary>Use the connection key instead</summary><p style="margin-top:8px"><code>${esc(ph.ext_key)}</code></p></details></section>
+   <section class="panel pad stack" id="update"></section></div>
    <div class="stack"><section class="panel pad stack"><div class="row"><h2 class="grow">Backup</h2><span class="pill ${days === null || days > 7 ? 'warn' : 'good'}">${days === null ? 'Never saved' : days === 0 ? 'Saved today' : `${count(days, 'day')} ago`}</span></div><p class="quiet">Keep it on a USB stick. It opens only with your password.</p><a class="button main" href="/api/backup">${icon('download')}Save a backup</a></section>
    <form class="panel pad stack" id="shop"><h2>Your e-mail address</h2><p class="quiet">Written instead of the customer's on Damancom (CASNOS) and the police declaration website, so the document comes to you and you can print it. Leave it empty to use the customer's own.</p><div class="join"><input type="email" id="shopmail" aria-label="Your e-mail address" autocomplete="off" spellcheck="false" dir="ltr" value="${esc(ph.shop_email)}"><button class="main">Save</button></div></form>
    <section class="panel pad stack"><h2>Phone link</h2><p class="quiet">If someone else scanned the QR code, make a new one. The old link stops working.</p><button id="rs">${icon('refresh-cw')}Make a new link</button></section></div></div>`;
+  update(up);
   $('.setup a').onclick = () => setTimeout(() => tab === 'setup' && setup(), 1500);
   $('#of').onclick = safe(() => api('open-extension', 'POST'));
   $('#shop').onsubmit = e => { e.preventDefault(); safe(async () => { const r = await api('shop-email', 'POST', { email: $('#shopmail').value }); $('#shopmail').value = r.shop_email; toast(r.shop_email ? 'Saved. Used from the next time you fill a page.' : "Saved. The customer's own address is used."); })(); };
   $('#rs').onclick = safe(async () => { await api('phone/reset', 'POST'); toast('New link ready. Scan the new QR code.'); });
 }
+
+// ---- updates: another program looks on GitHub and downloads, this page only shows how it goes ----
+let updating = false, wanted = false; // wanted: pressed Update here: install as soon as it is downloaded, if this page is still in front
+async function update(u) {
+  u ||= await api('update'); const box = $('#update'); if (tab !== 'setup' || !box) return;
+  const n = u.new, busy = u.busy, days = Math.floor((Date.now() / 1e3 - u.checked) / 86400), ready = n?.ready;
+  const size = n && `${Math.round(n.size / 1e6)} MB`;
+  box.innerHTML = `<div class="row"><h2 class="grow">Updates</h2><span class="pill ${n ? 'warn' : u.checked ? 'good' : ''}">${n ? `Version ${esc(n.version)} is out` : u.checked ? 'Up to date' : 'Not checked yet'}</span></div>
+   <p class="quiet">This is version ${esc(u.version)}.${u.checked ? ` Checked ${days < 1 ? 'today' : `${count(days, 'day')} ago`}.` : ''}</p>
+   ${n?.notes ? `<p class="notes">${esc(n.notes.replace(/\*\*|`/g, ''))}</p>` : ''}
+   ${u.error ? `<p class="pill bad" style="white-space:normal">${esc(u.error)}</p>` : ''}
+   ${busy === 'get' ? `<progress max="1" value="${u.share}" aria-label="Download"></progress><p class="quiet">Downloading, ${Math.floor(u.share * 100)}% of ${size}. You can go on working.</p>`
+    : n && !u.installed ? '<p>This copy runs from its source folder. Update it with <code>git pull</code>.</p>'
+    : n ? `<p class="quiet">Bitaqa Desk closes, updates and opens again, locked. It takes about a minute. Customers stay as they are.</p><button class="main" id="ug">${icon('download')}${ready ? 'Install now' : `Update now (${size})`}</button>` : ''}
+   ${busy !== 'get' && !ready ? `<button id="uc" ${busy ? 'disabled' : ''}>${icon('refresh-cw')}${busy ? 'Looking…' : 'Look for updates'}</button>` : ''}
+   <label class="tick"><input type="checkbox" id="ua" ${u.auto ? 'checked' : ''}><span>Look once a day by itself. Only GitHub is asked, and nothing about you or the customers is sent.</span></label>`;
+  const go = what => safe(async () => { await api('update', 'POST', { do: what }); await update(); });
+  if ($('#uc')) $('#uc').onclick = go('check');
+  if ($('#ug')) $('#ug').onclick = ready ? safe(install) : () => { wanted = true; go('get')(); };
+  $('#ua').onchange = e => safe(() => api('update', 'POST', { do: 'auto', on: e.target.checked }))();
+  if (busy) return void setTimeout(() => box.isConnected && safe(update)(), 1000);
+  if (wanted && ready) { wanted = false; await install(); } else if (u.error) wanted = false;
+}
+async function install() {
+  await api('update', 'POST', { do: 'install' });
+  updating = true; $('#top').hidden = true; P = null; editing = null; back = null; tab = ''; // nothing on this page asks for anything until it is back
+  app.innerHTML = `<div class="gate"><div class="panel pad stack" role="status" style="width:min(400px,92vw)"><div class="logo">${icon('id-card')}<span>Bitaqa Desk</span></div><p><b>Updating…</b></p><p class="quiet" id="wait">It opens again here by itself, in about a minute.</p></div></div>`;
+  let gone = false, shut = 0; // shut: the new one answers already, but nobody is signed in there
+  for (const start = Date.now(); ;) {
+    await new Promise(r => setTimeout(r, 1000));
+    try { const s = await (await fetch('/api/state?peek=1')).json(); if (gone || !s.open && ++shut > 2) return location.reload(); } catch { gone = true; }
+    if (Date.now() - start > 240e3) $('#wait').textContent = 'This takes longer than it should. Open Bitaqa Desk from the Start menu; this page then comes back.';
+  }
+}
+$('#news').onclick = () => $('[data-tab=setup]').click();
 
 let linked = null; // is the phone app open? Its box on the Scan page follows by itself
 async function follow(on) { if (on === linked) return; linked = on; if (tab !== 'scan' || !$('#phone') || !on && $('#phone img')) return; const ph = await api('phone'); if ($('#phone')) phone(ph, ph.seen > 0); }
@@ -439,6 +483,7 @@ let asked = ''; async function pairing() { // the extension wants to connect
   const bar = $('#pairbar'); if (!P) { bar.hidden = true; asked = ''; return; }
   let r; try { r = await api('pair'); } catch { return; }
   follow(r.app).catch(() => {});
+  $('#news').hidden = !r.update; $('#news').lastElementChild.textContent = `Version ${r.update} is out`;
   if ((r.code || '') === asked) return; asked = r.code || ''; bar.hidden = !asked; if (!asked) return;
   bar.innerHTML = `<div class="row"><span class="grow">The browser extension wants to connect. Does it show <b>${esc(asked)}</b>?</span><button class="main" id="py">Yes, connect</button><button id="pn">No</button></div>`;
   const say = yes => safe(async () => { await api('pair', 'POST', { code: asked, yes }); bar.hidden = true; toast(yes ? 'Extension connected' : 'Refused'); });

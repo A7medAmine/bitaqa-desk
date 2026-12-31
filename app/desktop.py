@@ -4,6 +4,7 @@ import ctypes
 import logging
 import os
 import sys
+import threading
 import time
 import traceback
 import webbrowser
@@ -31,6 +32,10 @@ def main() -> int:
             sys.stdout = out
             return selftest.main()
 
+    if "--github" in sys.argv:  # started by update.py. The only one with internet, and it never opens the customers
+        from . import github
+        return github.main(sys.argv[sys.argv.index("--github") + 1:])
+
     from . import netguard, server
     netguard.enable()
     kernel = ctypes.windll.kernel32
@@ -56,6 +61,13 @@ def main() -> int:
         pystray.MenuItem("Open Bitaqa Desk", lambda: webbrowser.open(url), default=True),
         pystray.MenuItem("Lock", lambda: app.lock()),
         pystray.MenuItem("Close Bitaqa Desk", lambda: icon.stop())))
+
+    def close() -> None:  # Setup is waiting
+        threading.Timer(3, os._exit, [0]).start()  # should the icon not answer
+        icon.stop()
+
+    app.update.close = close
+    threading.Thread(target=app.update.watch, args=(lambda: app.config.get("check_updates", True),), daemon=True).start()
     icon.run()
     app.lock()
     return 0

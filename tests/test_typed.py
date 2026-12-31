@@ -77,3 +77,12 @@ def test_newest_wilayas_carry_the_old_one_for_older_sites():
     i = next(i for i, c in enumerate(reader.communes()) if c["wilaya"] == 17)
     assert reader.fill_profile({"birth_wilaya": 60, "birth_commune": i})["birth_wilaya"]["old"]["code"] == "17"
     assert "old" not in reader.fill_profile({"birth_wilaya": 17, "birth_commune": i})["birth_wilaya"]
+
+
+def test_sites_with_48_wilayas_get_the_one_from_before_2019():
+    of48 = lambda w, c=None: (reader.fill_profile({"birth_wilaya": w, "birth_commune": c})["birth_wilaya"].get("of48") or {}).get("code")
+    assert [of48(w) for w in range(49, 59)] == ["01", "01", "07", "08", "11", "11", "30", "33", "39", "47"]
+    assert of48(26) is None and of48(60) is None
+    # nearly every commune's post code still begins with the wilaya it was in before
+    moved = [(c["wilaya"], c["post_code"][:2]) for c in reader.communes() if c["wilaya"] > 48]
+    assert sum(of48(w) == post for w, post in moved) >= len(moved) - 1

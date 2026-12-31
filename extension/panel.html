@@ -16,16 +16,19 @@ button.main{background:#1d5be0;border-color:#1d5be0;color:#fff;width:100%;min-he
 .p.on{background:#eaf1ff;color:#1749b6;box-shadow:inset 3px 0 0 #1d5be0}
 .box{margin-top:12px;padding:14px;background:#fff;border:1px solid #e2e6ec;border-radius:12px}
 #result>p:first-child{font-weight:650;font-size:16px;color:#0f7a55}#result.warn>p:first-child{color:inherit}
-#result.warn,#keep:has(button),#msg{background:#fff5d6;border-color:#e3a008}#keep button:first-of-type{background:#1d5be0;border-color:#1d5be0;color:#fff}
-#msg{margin:0 0 12px}
+#result.warn,#keep:has(button),#msg,#old{background:#fff5d6;border-color:#e3a008}#keep button:first-of-type{background:#1d5be0;border-color:#1d5be0;color:#fff}
+#msg,#old{margin:0 0 12px}
 header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;font-weight:650}header button{padding:6px 12px}
 #locked{margin:0}#locked button+button{width:100%;margin-top:8px}
 #inbox{margin:0 0 12px;padding:10px 10px 10px 14px;display:flex;align-items:center;gap:10px;justify-content:space-between;font-weight:600}#inbox button{flex:none;padding:6px 11px}
 .copy{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.copy span{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.copy small{color:#5b6576;display:block;font-size:13.5px}.copy button{padding:4px 10px}
+#sites a{display:flex;align-items:center;gap:12px;margin:0 -8px;padding:7px 8px;border-radius:8px;color:inherit;font-weight:600;text-decoration:none}#sites a:hover{background:#f0f2f5}#sites a:active{background:#eaf1ff}
+#sites img{flex:none}#sites small{display:block;color:#5b6576;font-weight:400;font-size:14px}#sites[open]>summary{margin-bottom:6px}
 summary{cursor:pointer;color:#1d5be0;font-weight:600}
 </style>
 <header><span>Bitaqa Desk</span><button type="button" id="open">Open the app</button></header>
 <div id="msg" class="box warn" role="status" hidden></div>
+<div id="old" class="box warn" role="status" hidden><p></p><button type="button">Restart the extension</button></div>
 <form id="locked" class="box" hidden><p><b>Bitaqa Desk is locked</b></p><p><input id="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="off" required></p>
  <button class="main">Unlock</button><button value="open">Unlock and open the app</button></form>
 <form id="connect" class="box" hidden><p><b>Connect to Bitaqa Desk</b></p><p id="how">Open Bitaqa Desk on this PC, then press Connect and say yes there. Only once.</p><button type="button" id="pair" class="main">Connect</button>
@@ -36,7 +39,8 @@ summary{cursor:pointer;color:#1d5be0;font-weight:600}
  <button id="fill" class="main" disabled>Fill this page</button>
  <div id="result" class="box" hidden></div>
  <div id="keep" class="box" role="status" hidden></div>
- <details class="box"><summary>Copy one value</summary><div id="values" class="copy" style="margin-top:8px"></div></details>
+ <details id="sites" class="box" open><summary>Websites</summary><nav aria-label="Websites"></nav></details>
+ <details class="box" id="copies"><summary>Copy one value</summary><div id="values" class="copy" style="margin-top:8px"></div></details>
  <details class="box"><summary>Wrong or missed field?</summary><p style="margin-top:8px">Teach this page once. It is remembered for next time.</p>
   <p><select id="what" aria-label="Information to put in the field"></select></p><button id="teach">Now click the field on the page</button> <button id="forget">Forget this page</button></details>
 </div>

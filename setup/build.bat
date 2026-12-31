@@ -10,6 +10,7 @@ rem Downloads the reading models once, so the installed program never needs the 
 %PY% -m PyInstaller setup\BitaqaDesk.spec --noconfirm --distpath build\dist --workpath build\work || exit /b 1
 set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist %ISCC% set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
-%ISCC% /Q setup\installer.iss || exit /b 1
+for /f %%v in ('%PY% -c "import app; print(app.VERSION)"') do set VERSION=%%v
+%ISCC% /Q /DVersion=%VERSION% setup\installer.iss || exit /b 1
 echo.
 dir /b build\*.exe

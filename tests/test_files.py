@@ -134,3 +134,63 @@ def test_a_password_from_an_arabic_name_and_never_without_one():
     assert re.fullmatch(r"YacineBEN@\d\d", account.password({"last_name_ar": "بن علي", "first_name_ar": "ياسين"}))
     with pytest.raises(ValueError):
         account.password({})
+
+
+# ---- the passwords of websites ----
+@pytest.mark.parametrize("shortest, longest, want", [(0, 0, r"AbderrahmaneBEN@\d\d"), (0, 12, r"AbderrBEN@\d\d"), (0, 8, r"AbBEN@\d\d"), (20, 0, r"AbderrahmaneBEN@\d{4}"), (12, 12, r"AbderrBEN@\d\d")])
+def test_a_password_fits_what_the_website_asks(shortest, longest, want):
+    p = account.password({"first_name_fr": "ABDERRAHMANE", "last_name_fr": "BENALI"}, shortest, longest)
+    assert re.fullmatch(want, p) and len(p) >= max(shortest, 8) and (not longest or len(p) <= longest)
+
+
+def test_a_website_that_takes_too_few_characters_gets_none():
+    with pytest.raises(ValueError, match="only 6 characters"):
+        account.on_site(PERSON, "a.dz", {"make": True, "longest": 6})
+
+
+def test_a_sign_up_gets_a_password_once_and_keeps_what_it_was_opened_with():
+    save, said = account.on_site(PERSON, "www.anae.dz", {"make": True, "email": " a@b.dz ", "phone": ""})
+    one = save["accounts"][0]
+    assert said == {"password": one["password"], "new": True, "email": "a@b.dz"} and re.fullmatch(r"YacineBEN@\d\d", one["password"])
+    assert (one["site"], one["email"]) == ("anae.dz", "a@b.dz") and "phone" not in one
+    p = {**PERSON, **save}
+    assert account.on_site(p, "anae.dz", {"make": True, "email": "a@b.dz"}) == ({}, {**said, "new": False})
+    again = account.on_site(p, "anae.dz", {"password": "Mine#2027", "username": "yacine"})[0]["accounts"]
+    assert [(a["id"], a["password"], a["username"], a["email"]) for a in again] == [(one["id"], "Mine#2027", "yacine", "a@b.dz")]
+
+
+def test_a_sign_in_gets_only_what_was_saved_for_that_website():
+    p = {**PERSON, "email_password": "Mail@11", "accounts": [{"id": "1", "site": "anae.dz", "at": 1, "password": "Anae@22", "email": "old@b.dz"}]}
+    assert account.on_site(p, "anae.dz", {"email": "new@b.dz"}) == ({}, {"password": "Anae@22", "new": False, "email": "old@b.dz"})
+    for other in ("cnas.dz", "x.anae.dz", "anae.dz.evil.com", "accounts.google.com"):
+        assert account.on_site(p, other, {}) == ({}, {"password": None})
+    assert account.on_site(p, "cnas.dz", {"make": True})[1]["password"] not in ("Mail@11", "Anae@22")
+
+
+def test_the_email_password_goes_only_to_its_own_mailbox():
+    p = {**PERSON, "email": "yacine@gmail.com", "email_password": "Mail@11"}
+    for ask in ({}, {"make": True}):
+        assert account.on_site(p, "accounts.google.com", ask) == ({}, {"password": "Mail@11", "new": False})
+    for other in ("sites.google.com", "login.yahoo.com", "signup.live.com", "accounts.google.com.evil.com", "anae.dz"):
+        assert account.on_site(p, other, {})[1]["password"] is None and account.on_site(p, other, {"make": True})[1]["password"] != "Mail@11"
+    assert account.on_site(p, "accounts.google.com", {"password": "Typed#99"}) == ({"email_password": "Typed#99"}, {"password": "Typed#99", "new": False})
+
+
+def test_no_two_websites_share_a_password():
+    p = {**PERSON, "email_password": "YacineBEN@50"}
+    for n in range(60):
+        p |= account.on_site(p, f"site{n}.dz", {"make": True})[0]
+    assert len({p["email_password"], *(a["password"] for a in p["accounts"])}) == 61
+
+
+@pytest.mark.parametrize("site", ["", "localhost", "a b.dz", "a.dz/x", "<b>.dz", "a." + "b" * 300])
+def test_only_real_websites_are_kept(site):
+    with pytest.raises(ValueError):
+        account.on_site(PERSON, site, {"make": True})
+
+
+def test_website_accounts_are_encrypted_and_stay_out_of_the_profile(app):
+    pid = app.vault.save({**PERSON, "accounts": [{"id": "1", "site": "anae.dz", "at": 1, "password": "Anae@22"}]})["id"]
+    assert "Anae@22" not in str(reader.fill_profile(app.vault.people[pid]))
+    app.vault.db.commit()
+    assert b"Anae@22" not in b"".join(f.read_bytes() for f in app.data.iterdir())
