@@ -2,7 +2,7 @@
 // It never presses Send, ticks a box or touches a CAPTCHA or password.
 (() => {
   // A tab opened before an update still runs the older copy of this file: take over from it. Same number as in manifest.json.
-  const VERSION = '1.15', old = window.__bitaqa;
+  const VERSION = '1.16', old = window.__bitaqa;
   if (old && old.version === VERSION && old.alive()) return;
   if (old && old.stop) old.stop();
   const life = new AbortController(), capture = { capture: true, signal: life.signal };
@@ -113,11 +113,11 @@
     return 'body>' + parts.join('>');
   }
 
-  // ---- DGSN lost documents (dgsn.dz/e-declaration): several people and places on one page ----
+  // ---- DGSN lost documents (dgsn.dz/e-declaration, the same page is on algeriepolice.dz): several people and places on one page ----
   // Step 1 is the declarer. When declaring for someone else, step 2 is the owner of the documents (minor, deceased,
   // company...). Then come the documents, then where it happened. By their labels alone the home address would become
   // the company's or the place of loss, so only the boxes about a person are filled, whatever the language.
-  const dgsn = () => /(^|\.)dgsn\.dz$/.test(location.hostname) && /^\/e-declaration(\/|$)/.test(location.pathname);
+  const dgsn = () => /(^|\.)(dgsn|algeriepolice)\.dz$/.test(location.hostname) && /^\/e-declaration(\/|$)/.test(location.pathname);
   const PERSON = /^(nin|lastName|firstName|birthDate|lieuNais|stateRes|municipalityRes|placeRes|phone|confirmPhone|mail|confirmMail)$/;
   const CARD = { docNumber: 'card_number', authority: 'issuing_authority', deliveryDate: 'issue_date' };
   const PERMIT = { docNumber: 'licence_number', authority: 'licence_authority', deliveryDate: 'licence_issue_date' };
@@ -146,6 +146,8 @@
   const STAMP = { nin: 'nin', nom: 'last_name_', prenom: 'first_name_', DateNais: 'birth_date', Adresse: 'address', wilaya: 'res_wilaya', commune: 'res_commune', email: 'email', phone: 'phone' };
   const strict = () => tabioucom() || eccp(); // these two refuse signs, or a whole alphabet
   const cnas = () => /(^|\.)cnas\.dz$/.test(location.hostname); // El Hanaa takes the address in French only, whatever the language of its page
+  // These send the finished document by e-mail: the shop's own address goes there (Setup page), so the shop can print it.
+  const mailsDocument = () => dgsn() || /(^|\.)damancom\.casnos\.dz$/.test(location.hostname);
   const isArabic = s => /[\u0600-\u06ff]/.test(s || '');
   const arabicPage = e => eccp() ? /_ar$/.test(eccpKey(e) || '') : /[\u0600-\u06ff]/.test(labels(e)[0] || '');
   function tabioucomKey(e) {
@@ -382,6 +384,7 @@
     for (const l of ['fr', 'ar']) p['full_name_' + l] = [p['last_name_' + l], p['first_name_' + l]].filter(Boolean).join(' ');
     for (const l of ['fr', 'ar']) p['mother_full_' + l] = p['mother_last_' + l] && p['mother_first_' + l] ? p['mother_last_' + l] + ' ' + p['mother_first_' + l] : '';
     if (eccp()) p.res_office = p.res_commune;
+    if (p.shop_email && mailsDocument()) { p.email = p.shop_email; p.email_made = false; }
     if (p.nin) p.nationality = { fr: 'Algérienne', ar: 'جزائرية' }; // only citizens have a NIN
     if (p.family_status) p.family_status = FAMILY[p.family_status];
     if (tabioucom() && p.birth_presumed && p.birth_date) p.birth_date = p.birth_date.slice(0, 4) + '-01-01'; // "01/01/year in presumed case"

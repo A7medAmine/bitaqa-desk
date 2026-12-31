@@ -38,6 +38,11 @@ def test_values_printed_apart_from_their_label_are_on_the_same_line():
     assert (f["last_name_ar"], f["last_name_fr"]) == ("بن علي", "BENALI")
 
 
+@pytest.mark.parametrize("read, want", [("0-", "O-"), ("8+", "B+"), ("A8 -", "AB-"), ("AB+", "AB+"), ("2018-", None)])
+def test_blood_type_is_one_of_the_eight(read, want):
+    assert receipt.parse(paper(blood=("فصيلة الدم", read, 200, 790, 480, 825)), 1700, 1200)[0].get("blood_type") == want
+
+
 def test_deposit_date_is_never_the_birth_date():
     f, check, _ = receipt.parse(paper(line=("الجنس ذكر تاريخ الميلاد", "", 900, 710, 1640, 745)), 1700, 1200)
     assert "birth_date" not in f and "birth_date" in check

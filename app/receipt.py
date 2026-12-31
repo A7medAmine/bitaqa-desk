@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
-from idocr.parse import clean_date, clean_name, clean_sex, is_presumed
+from idocr.parse import clean_blood, clean_date, clean_name, clean_sex, is_presumed
 from idocr.places import communes, fold, match_place, wilayas
 
 from . import latin
@@ -28,7 +28,7 @@ LABELS = {
 PERSON = [f for f in LABELS if f[0] != "-"]
 FRENCH = re.compile(r"^\W*(pr[ée]nom|nom)\b\s*[:;.,]*\s*(.*)$", re.I)
 DATE = re.compile(r"[0-9XxOoIl×]{2,4}\s?[/.\-]\s?[0-9XxOoIl×]{1,2}\s?[/.\-]\s?[0-9XxOoIl×]{2,4}")
-BLOOD = re.compile(r"(?<![A-Za-z])(AB|A|B|O|0)\s?([+-])")
+BLOOD = re.compile(r"(?<![A-Za-z])(AB|A|B|O|0)\s?[+-]|^\W*A?8\s?[+-]\W*$")
 EDGES = " :;.,،-|_"
 SURE = .85
 
@@ -174,11 +174,11 @@ def parse(pieces: list[Piece], width: int, height: int, look=None) -> tuple[dict
             elif field == "blood_type":
                 for source in (p, other) if other else (p,):
                     if m := BLOOD.search(source.fr) or BLOOD.search(source.ar):
-                        text, score, used = m[1].replace("0", "O") + m[2], max(source.fr_score, source.ar_score), [p, source]
+                        text, score, used = clean_blood(m[0]), max(source.fr_score, source.ar_score), [p, source]
                         break
                 else:
                     m = BLOOD.search(look(p)[1]) if look and last else None
-                    text = m[1].replace("0", "O") + m[2] if m else ""
+                    text = clean_blood(m[0]) if m else ""
             elif len(_letters(text)[0]) < 2 and other:
                 text, score, used = other.ar.strip(EDGES), other.ar_score, [p, other]
             if field == "address" and field not in raw and (numbers := re.sub(r"\D", "", used[-1].fr)):

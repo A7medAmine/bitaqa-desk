@@ -29,7 +29,7 @@ const CARD = [
   ['first_name_fr', 'Prénom', '', 'names'], ['first_name_ar', 'الاسم', 'ar', 'first_name_ar'],
   [['email', 'E-mail', 'mail'], ['email_password', 'E-mail password', 'secret']],
   ['nin', 'NIN', '', 'nin'], ['card_number', 'Card number', '', 'card_number'],
-  [['birth_date', 'Born on', 'date', 'birth_date'], ['birth_presumed', 'Presumed / مفترض', 'presumed', 'birth_date']], [['sex', 'Sex', 'sex', 'sex'], ['blood_type', 'Blood type', '', 'blood_type']],
+  [['birth_date', 'Born on', 'date', 'birth_date'], ['birth_presumed', 'Presumed / مفترض', 'presumed', 'birth_date']], [['sex', 'Sex', 'sex', 'sex'], ['blood_type', 'Blood type', 'blood', 'blood_type']],
   ['birth_wilaya', 'Birth wilaya', 'wilaya', 'birth_place_ar'], ['birth_commune', 'Birth commune', 'commune', 'birth_place_ar'],
   ['issue_date', 'Issued on', 'date', 'issue_date'], ['expiry_date', 'Expires on', 'date', 'expiry_date'],
   ['issuing_authority', 'Issued by', 'ar', 'issuing_authority'], ['birth_act', 'Birth act no.', '', 'nin']];
@@ -43,6 +43,7 @@ const MORE = [
 const ALL = [...CARD.flatMap(x => Array.isArray(x[0]) ? x : [x]), ...LICENCE, ...MORE.flatMap(([, f]) => f), ['email_made', '', 'presumed']];
 
 const options = (list, v) => '<option value=""></option>' + list.map(([c, n]) => `<option value="${c}" ${String(c) === String(v ?? '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
+const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const wilayas = v => options(P.wilayas.map(w => [w.code, `${String(w.code).padStart(2, 0)} ${w.fr} ${w.ar}`]), v);
 // Wilayas 59-69 are newer than the commune list, so their communes are found under the old wilaya: show all.
 const communes = (w, v) => options(P.sorted.filter(c => !w || w > 58 || c[1] == w)
@@ -50,6 +51,7 @@ const communes = (w, v) => options(P.sorted.filter(c => !w || w > 58 || c[1] == 
 function control(k, label, kind, v) {
   const name = `id="${k}" aria-label="${esc(label)}"`;
   if (kind === 'sex') return `<select ${name}>${options([['M', 'M / ذكر'], ['F', 'F / أنثى']], v[k])}</select>`;
+  if (kind === 'blood') return `<select ${name}>${options([...new Set([...BLOOD, v[k]])].filter(Boolean).map(b => [esc(b), b]), v[k])}</select>`; // one typed before there was a list is kept
   if (kind === 'presumed') return `<select ${name}><option value="">No</option><option value="1" ${v[k] ? 'selected' : ''}>Yes, XX/XX</option></select>`;
   if (kind === 'family') return `<select ${name}>${options([['C', 'Célibataire / أعزب'], ['M', 'Marié(e) / متزوج'], ['D', 'Divorcé(e) / مطلق'], ['V', 'Veuf(ve) / أرمل']], v[k])}</select>`;
   if (kind === 'wilaya') return `<select ${name}>${wilayas(v[k])}</select>`;
@@ -423,9 +425,11 @@ async function setup() {
    <section class="panel pad stack"><h2>Browser extension</h2><p class="quiet">It fills the websites. Do this once, in Chrome, Edge or Brave.</p><ol><li>Open <code>chrome://extensions</code> and turn on Developer mode.</li><li>Press Load unpacked and choose this folder:<br><code>${esc(ph.ext_path)}</code></li><li>Click the extension's icon and press Connect. This page asks you to say yes.</li></ol><button id="of">Open the folder</button>
    <details><summary>Use the connection key instead</summary><p style="margin-top:8px"><code>${esc(ph.ext_key)}</code></p></details></section>
    <div class="stack"><section class="panel pad stack"><div class="row"><h2 class="grow">Backup</h2><span class="pill ${days === null || days > 7 ? 'warn' : 'good'}">${days === null ? 'Never saved' : days === 0 ? 'Saved today' : `${count(days, 'day')} ago`}</span></div><p class="quiet">Keep it on a USB stick. It opens only with your password.</p><a class="button main" href="/api/backup">${icon('download')}Save a backup</a></section>
+   <form class="panel pad stack" id="shop"><h2>Your e-mail address</h2><p class="quiet">Written instead of the customer's on Damancom (CASNOS) and the police declaration website, so the document comes to you and you can print it. Leave it empty to use the customer's own.</p><div class="join"><input type="email" id="shopmail" aria-label="Your e-mail address" autocomplete="off" spellcheck="false" dir="ltr" value="${esc(ph.shop_email)}"><button class="main">Save</button></div></form>
    <section class="panel pad stack"><h2>Phone link</h2><p class="quiet">If someone else scanned the QR code, make a new one. The old link stops working.</p><button id="rs">${icon('refresh-cw')}Make a new link</button></section></div></div>`;
   $('.setup a').onclick = () => setTimeout(() => tab === 'setup' && setup(), 1500);
   $('#of').onclick = safe(() => api('open-extension', 'POST'));
+  $('#shop').onsubmit = e => { e.preventDefault(); safe(async () => { const r = await api('shop-email', 'POST', { email: $('#shopmail').value }); $('#shopmail').value = r.shop_email; toast(r.shop_email ? 'Saved. Used from the next time you fill a page.' : "Saved. The customer's own address is used."); })(); };
   $('#rs').onclick = safe(async () => { await api('phone/reset', 'POST'); toast('New link ready. Scan the new QR code.'); });
 }
 

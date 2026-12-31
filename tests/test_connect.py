@@ -86,6 +86,23 @@ def test_unlocking_needs_both_the_connection_key_and_the_password(app, desk):
     assert (status, answer, cookie) == (422, {"error": "Wrong password"}, "") and not app.vault.unlocked
 
 
+def test_the_shop_address_goes_to_the_extension_and_never_to_a_customer(app, desk):
+    app.vault.setup("long-password")
+    pid = app.vault.save({"last_name_fr": "BENALI", "email": "own@mail.dz"})["id"]
+    key, me = {"X_Bitaqa_Key": app.config["ext_key"]}, {"Cookie": "desk=" + app.sign_in(), "Origin": f"http://127.0.0.1:{server.DESK}"}
+    assert desk(f"ext/person/{pid}", **key)[1]["shop_email"] == ""
+    assert desk("shop-email", {"email": "Shop@Mail.dz"}, Origin=me["Origin"])[0] == 403  # only from the open page
+    assert desk("shop-email", {"email": " Shop@Mail.dz "}, **me)[:2] == (200, {"shop_email": "shop@mail.dz"})
+    assert desk("shop-email", {"email": "shop@"}, **me)[0] == 422 and app.config["shop_email"] == "shop@mail.dz"
+    got = desk(f"ext/person/{pid}", **key)[1]
+    assert (got["email"], got["shop_email"]) == ("own@mail.dz", "shop@mail.dz")
+    said = desk(f"ext/person/{pid}", {"values": {"email": "SHOP@mail.dz", "phone": "0555123456"}, "mode": "force"}, **key)[1]
+    assert said == {"saved": ["phone"], "ask": {}} and app.vault.people[pid]["email"] == "own@mail.dz"
+    assert App(app.data).config["shop_email"] == "shop@mail.dz"  # after a restart
+    assert desk("shop-email", {"email": ""}, **me)[1] == {"shop_email": ""}
+    assert desk(f"ext/person/{pid}", {"values": {"email": "new@mail.dz"}, "mode": "force"}, **key)[1]["saved"] == ["email"]
+
+
 def test_an_app_left_alone_for_hours_stays_open_after_unlocking(app, desk):
     app.vault.setup("long-password")
     app.lock()

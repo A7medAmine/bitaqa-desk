@@ -119,6 +119,17 @@ class App:
     def save_config(self) -> None:
         self.config_path.write_text(json.dumps(self.config))
 
+    def set_shop_email(self, text: str) -> str:
+        """The shop's own address. The extension writes it instead of the customer's on the websites that send the
+        finished document by e-mail, so it can be printed here. Empty: the customer's own address again."""
+        from . import typed
+        hit = typed.clean("email", text) if text.strip() else ("email", "")
+        if not hit:
+            raise ValueError("That is not an e-mail address")
+        self.config["shop_email"] = hit[1].lower()  # Damancom refuses capital letters
+        self.save_config()
+        return self.config["shop_email"]
+
     def unlock(self, password: str) -> str:
         """Open the customers. Returns the session for the browser this password was typed in."""
         if not self.vault.is_setup:
@@ -740,7 +751,10 @@ class Desk(Base):
                 self.reply({"wifi": [{"url": u, "qr": qr(u)} for u in urls],
                             "usb": {"url": usb, "qr": qr(usb)}, "seen": app.phone_seen,
                             "app": time.time() - app.app_seen < LIVE, "app_seen": app.app_seen, "last_backup": app.config.get("last_backup"),
-                            "ext_path": str(EXTENSION), "ext_key": app.config["ext_key"]})
+                            "ext_path": str(EXTENSION), "ext_key": app.config["ext_key"],
+                            "shop_email": app.config.get("shop_email", "")})
+            case ("POST", "api", "shop-email"):
+                self.reply({"shop_email": app.set_shop_email(str(data.get("email") or ""))})
             case ("POST", "api", "phone", "reset"):
                 app.config["phone_token"] = secrets.token_urlsafe(18)
                 app.save_config()
@@ -855,10 +869,12 @@ class Desk(Base):
             case ("GET", "person", pid):
                 from . import reader
                 app.last_use = time.time()
-                self.reply(reader.fill_profile(app.vault.people[pid]))
+                self.reply({**reader.fill_profile(app.vault.people[pid]), "shop_email": app.config.get("shop_email", "")})
             case ("POST", "person", pid):  # typed on a website: only what the card doesn't hold
                 from . import typed
                 data = json.loads(self.raw)
+                if str(data["values"].get("email") or "").strip().lower() == (app.config.get("shop_email") or None):
+                    del data["values"]["email"]  # the shop's own address never becomes the customer's
                 with app.guard:
                     if pid not in app.vault.people:
                         return self.reply({"error": "This customer was deleted"}, 404)

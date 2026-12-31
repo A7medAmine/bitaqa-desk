@@ -78,6 +78,10 @@ otherwise teach the field once.
 declarer for the first step, then the owner of the documents for the next ones. Card number, authority and
 date are filled only when the document is the identity card or the driving licence; a company and the place of loss are left to you.
 
+**Your own e-mail address on Damancom and the police website:** these send the finished document by e-mail. Write your address in
+Setup → *Your e-mail address*, and **Fill this page** puts it there instead of the customer's, so you can print the document. It is
+used only on Damancom (damancom.casnos.dz) and the DGSN e-declaration, and is never saved as a customer's address. Empty the box to use the customer's own.
+
 **Home address in two languages:** *Extra information* has one in French and one in Arabic. Each website gets the one in the
 language of its box, and CNAS El Hanaa always the French one. For the commune Maghraoua (Médéa) both are written by themselves;
 other communes can be added in `app/home.py`.

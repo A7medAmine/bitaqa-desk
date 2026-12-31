@@ -23,6 +23,8 @@ from . import home, mrz, receipt
 OCR_LOCK = threading.Lock()  # one card at a time: the OCR engine is not thread-safe
 LOW_CONFIDENCE = 0.85
 PRESUMED = "Presumed on the card (XX/XX). Compare it; type a full date only if a website asks for one"
+SIGN = "The nearest one. Compare the + or - with the card"
+FLAT = .1  # how far the ink of a minus spreads up and down, as a part of the height of the letters. A plus: .11 or more
 PRINT_SCALE = 2
 FULL, QUICK = 2000, 1280  # longest side of the back when reading it, and when only looking for where the text is
 
@@ -92,6 +94,21 @@ def strip(img: np.ndarray, points: np.ndarray, part: float) -> bytes:
     return cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
 
 
+def flat_end(crop: np.ndarray) -> bool:
+    """Is the last sign on this piece of the card flat, like a minus? A blurry plus is often read as a minus too."""
+    grey = cv2.GaussianBlur(crop, (0, 0), 1).mean(axis=2)
+    ink = np.clip(np.median(grey) - grey, 0, None)
+    ink[ink < ink.max() * .25] = 0
+    across, down = (np.flatnonzero((ink > 0).sum(axis=i) >= 2) for i in (0, 1))
+    if not len(across) or not len(down):
+        return False
+    letters, end = np.ptp(down) + 1, across[-1] + 1
+    sign = ink[:, max(int(end - .36 * letters), 0):end].sum(axis=1)
+    y = np.arange(len(sign))
+    middle = np.average(y, weights=sign)
+    return np.sqrt(np.average((y - middle) ** 2, weights=sign)) < FLAT * letters
+
+
 CATEGORY = re.compile("C1E|A1|C1|BE|CE|DE|[ABCDF]")
 OFFICE = re.compile(r"^\W*(بلدي[ةه]|دائر[ةه]|ولاي[ةه])\s+")
 
@@ -132,7 +149,7 @@ class Reader:
         """The ID card, or a driving licence (then fields["document"] says so).
         Returns (fields, checks). checks = {field: reason to look at it}."""
         # The steps of idocr.extract_card, keeping H: finding the card again for the printed copy is slow.
-        t, pad, f, licence, office = self.template, pipeline.PAD, {}, False, ""
+        t, pad, f, licence, office, sign = self.template, pipeline.PAD, {}, False, "", True
         with OCR_LOCK:
             H = match_to_reference(img, t.reference)
             if H is None and (other := match_to_reference(img, self.licence.reference)) is not None:
@@ -153,6 +170,8 @@ class Reader:
                         office = m[1][:-1] + "ة "
                     raw = licence_text(name, raw)
                 f[name] = parse_field(raw, sure, spec.type, spec.pattern)
+                if spec.type == "blood" and (f[name].value or "").endswith("-"):
+                    sign = not raw.strip()[-1:].isalnum() and flat_end(crop)
         out, check = {"flat": printable(img, H)}, {}
         if licence:
             out["document"] = "licence"
@@ -165,6 +184,8 @@ class Reader:
                 check[name] = "Not sure about this one"
             elif r.presumed and name != "birth_date":  # only a birth date can be printed with XX
                 check[name] = "Couldn't read this clearly"
+        if not sign:
+            check["blood_type"] = SIGN
         if f["birth_date"].value:
             out["birth_presumed"] = bool(f["birth_date"].presumed)
         if out.get("birth_presumed"):

@@ -115,7 +115,7 @@
         0.0584,
         0.0667
       ],
-      "type": "text",
+      "type": "blood",
       "lang": "latin",
       "pattern": "^(A|B|AB|O)[+-]$"
     }

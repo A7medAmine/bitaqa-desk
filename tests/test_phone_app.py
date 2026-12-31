@@ -262,6 +262,17 @@ def test_a_line_found_right_is_not_asked_about_again(app, photo):
     assert not {"nin", "last_name_fr"} & set(d["checks"]) and d["fields"]["last_name_fr"] == "BENALI"
 
 
+def test_only_real_blood_types_come_from_the_phone(app, photo):
+    from app import onphone
+    app.scan(photo, "front", JOB)
+    onphone.correct(app, JOB, {"blood_type": "0 +"}, [])
+    assert app.drafts[JOB]["fields"]["blood_type"] == "O+"
+    with pytest.raises(ValueError, match="8 blood types"):
+        onphone.correct(app, JOB, {"blood_type": "A"}, [])  # the sign is never guessed for a person
+    onphone.correct(app, JOB, {"blood_type": ""}, [])
+    assert app.drafts[JOB]["fields"]["blood_type"] == ""
+
+
 def test_places_and_presumed_dates_on_the_phone(app, photo, live):
     from app import onphone
     from idocr.places import communes

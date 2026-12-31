@@ -2,7 +2,7 @@
 
 import pytest
 
-from idocr.parse import clean_date, clean_sex, parse_field
+from idocr.parse import clean_blood, clean_date, clean_sex, parse_field
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -49,3 +49,14 @@ def test_presumed_flag():
 ])
 def test_clean_sex(raw, expected):
     assert clean_sex(raw) == expected
+
+
+@pytest.mark.parametrize("raw, expected", [
+    *((t, t) for t in ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")),
+    # Seen from the real OCR.
+    ("0+", "O+"), ("0-", "O-"), ("o.", "O-"), ("8+", "B+"), ("8.", "B-"), ("A8+", "AB+"), ("Ab-", "AB-"), ("A", "A-"), ("AB", "AB-"),
+    ("O +", "O+"), (": B＋", "B+"),
+    ("", None), ("+", None), ("场", None), ("N", None),  # nothing to go by
+])
+def test_nearest_blood_type(raw, expected):
+    assert clean_blood(raw) == expected

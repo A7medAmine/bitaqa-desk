@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-FieldType = Literal["text", "name", "digits", "date", "sex", "place"]
+FieldType = Literal["text", "name", "digits", "date", "sex", "blood", "place"]
 Lang = Literal["latin", "arabic"]
 
 

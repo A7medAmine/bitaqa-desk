@@ -5,6 +5,7 @@ type knows what it *should* look like, so we fix what we can and flag the rest.
 """
 
 import re
+import unicodedata
 from datetime import date
 
 from pydantic import BaseModel
@@ -142,11 +143,27 @@ def clean_sex(raw: str) -> str | None:
     return letter if letter in ("M", "F") else None
 
 
+# What OCR returns for the letters of a blood type.
+BLOOD = re.compile(r"[\W_]*(?:(?P<AB>[A4][Bb86ß])|(?P<A>[A4])|(?P<B>[Bb86ß])|(?P<O>[O0oQDCa9]))")
+
+
+def clean_blood(raw: str) -> str | None:
+    """There are only 8 blood types, so this is the nearest one: "0+" -> "O+", "8." -> "B-", "A" -> "A-".
+
+    A plus is hard to mistake, but a thin minus is often read as a dot or not at all.
+    """
+    text = re.sub(r"\s", "", unicodedata.normalize("NFKC", raw))
+    if not (m := BLOOD.match(text)):
+        return None
+    return m.lastgroup + ("+" if re.search("[+t十]", text[m.end():]) else "-")
+
+
 CLEANERS = {
     "digits": clean_digits,
     "name": clean_name,
     "date": clean_date,
     "sex": clean_sex,
+    "blood": clean_blood,
     "place": clean_name,  # then snapped to the official spelling in parse_field
     # Strip edge punctuation: a box drawn up to its label may catch the label's colon.
     "text": lambda raw: raw.strip(" :.-|") or None,

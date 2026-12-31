@@ -199,6 +199,10 @@ def _meant(key: str, v, now: dict) -> dict:
         text = re.sub(r"\s", "", text)
         if key == "nin" and text:
             _nin(text)
+    elif key == "blood_type" and text:
+        text = text.upper().replace(" ", "").replace("0", "O")
+        if not re.fullmatch("(A|B|AB|O)[+-]", text):
+            raise ValueError("There are 8 blood types: A+ A- B+ B- AB+ AB- O+ O-")
     elif kind == "date" and text:
         text = _date(text, key == "birth_date")
         if key == "birth_date":
